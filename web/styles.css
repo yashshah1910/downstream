@@ -112,6 +112,7 @@ h3 { font: 600 16px/1.3 var(--sans); margin: 28px 0 10px; }
 .tbl tr.clickable { cursor: pointer; }
 .tbl tr.clickable:hover td { background: var(--paper-2); }
 .tok { font-weight: 600; }
+.lede-meta { color: var(--ink-2); font-size: 0.9rem; max-width: 62ch; margin-top: 0.5rem; }
 .tok small, .tok + small { font-weight: 400; color: var(--ink-2); margin-left: 6px; }
 .chip { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 6px; vertical-align: 1px; }
 .bar { height: 6px; background: var(--river); border-radius: 3px; }

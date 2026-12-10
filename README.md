@@ -67,7 +67,7 @@ pool tape (trades/range, every pool in the universe, no gaps)
              └─ each wallet's full trade history for the day + 24 h (wallet trades)
                   └─ transaction netting → FIFO proceeds tagging → sell→buy edges
                        └─ daily index, CIs, magnets, matrix … → web/data/*.json → dashboard
-                       └─ 50 random edges re-checked on Solana (getTransaction)
+                       └─ 50 edges, drawn in proportion to dollars, re-checked on Solana
 ```
 
 How sellers and their next buys are matched, what is excluded, and every assumption are covered in **[docs/METHODS.md](docs/METHODS.md)**. In short:
@@ -109,7 +109,7 @@ Demo video: to be linked here at submission.
 |---|---|---|
 | 0:00–0:15 | Today, headline sentence | "Yesterday non-bot sellers took $X out of Solana's long-tail tokens. A hundred dashboards show which sector grew. We followed the wallets." |
 | 0:15–0:50 | The river, then the findings | Read the retention number and its interval. Trace the widest band (pump.fun → pump.fun). Point to "not redeployed onchain" and the median reload time. |
-| 0:50–1:25 | Flows: click the top feeder | "Where did this token's sellers go?" Open one row's **sell** and **buy** on Solscan: the same wallet, minutes apart. Scroll to Method: "50 random edges re-checked on Solana, 47 confirmed." |
+| 0:50–1:25 | Flows: click the top feeder | "Where did this token's sellers go?" Open one row's **sell** and **buy** on Solscan: the same wallet, minutes apart. Scroll to Method: "50 trade pairs, drawn in proportion to dollars, re-checked on Solana: signer, direction and amounts." |
 | 1:25–1:50 | Launchpad matrix, magnets | Launchpad loyalty in one row. The strongest magnet, with how many wallets and source tokens fed it. |
 | 1:50–2:15 | Winners vs losers, stocks | Do winners chase or cash out? What share of memecoin exit money crossed into tokenized stocks? |
 | 2:15–2:40 | Your wallet | Connect or paste an address. You vs the crowd. Download the share card. |

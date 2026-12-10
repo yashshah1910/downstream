@@ -31,6 +31,8 @@ export function writeNote(s: DaySnapshot, prev?: { retention: number } | null): 
   const r = s.rates, c = s.coverage;
   const sym = (a: string) => symbolOf(s, a);
   const status = s.final ? "" : " (provisional: the 24-hour window is still open for some exits)";
+  const seenTo = s.observedThrough ? new Date(s.observedThrough * 1000).toISOString().slice(11, 16) : null;
+  const within = s.final ? "Within 24 hours" : `So far (trades seen to ${seenTo ?? "now"} UTC)`;
   const ci = r.retentionCI ? ` (95% interval ${pct(r.retentionCI[0])}–${pct(r.retentionCI[1])})` : "";
   const delta = prev ? ` That is ${Math.abs(r.retention - prev.retention) < 0.005 ? "unchanged" : `${r.retention > prev.retention ? "up" : "down"} ${Math.abs((r.retention - prev.retention) * 100).toFixed(1)} points`} from the day before.` : "";
   const m = s.magnets[0], f = s.feeders[0], p = s.pairs[0];
@@ -45,17 +47,17 @@ export function writeNote(s: DaySnapshot, prev?: { retention: number } | null): 
   lines.push(`# Where Solana's exit money went on ${dayLabel(s.day)}${status}`);
   lines.push("");
   lines.push(showDollars(s)
-    ? `Non-bot sellers took **${usd(c.exitUsdWeighted)}** out of long-tail Solana tokens. Within 24 hours, **${pct(r.retention)}** of it was back in long-tail tokens${ci}.${delta}`
-    : `Within 24 hours, **${pct(r.retention)}** of the money non-bot sellers took out of long-tail Solana tokens was back in long-tail tokens${ci}.${delta}`);
+    ? `Non-bot sellers took **${usd(c.exitUsdWeighted)}** out of long-tail Solana tokens. ${within}, **${pct(r.retention)}** of it was back in long-tail tokens${ci}.${delta}`
+    : `${within}, **${pct(r.retention)}** of the money non-bot sellers took out of long-tail Solana tokens was back in long-tail tokens${ci}.${delta}`);
   lines.push("");
-  lines.push(range[1] - range[0] < 0.005
+  if (s.final) lines.push(range[1] - range[0] < 0.005
     ? `- Matching sales to buys oldest-first or newest-first gives the same ${pct(range[0])}.`
     : `- Matching sales to buys oldest-first or newest-first gives ${pct(range[0])}–${pct(range[1])}.`);
   lines.push(`- Into any token: ${pct(r.redeployed)}. Majors ${pct(r.byClass.major)}, tokenized stocks and gold ${pct(r.byClass.stock, 1)}, liquid staking ${pct(r.byClass.lst, 1)}.`);
   lines.push(`- Not redeployed onchain within 24 hours: ${pct(r.notRedeployed)}.`);
   lines.push(`- Median time from a sale to the next long-tail buy: ${mins(s.reload.medianMinutes)}. Within one hour, ${pct(r.byLag.find((l) => l.within === "1h")?.retention ?? 0)} was already back.`);
   if (m) lines.push(`- Strongest magnet: **${sym(m.token)}**, ${usd(m.usd)} from ${m.wallets} followed wallets who had sold ${m.sources} different tokens.`);
-  if (f) lines.push(`- Most-sold token: **${sym(f.token)}**, ${usd(f.exitUsd)} of exits; ${pct(f.retention)} went back into long-tail tokens${f.topDest ? `, most of it into ${sym(f.topDest)}` : ""}.`);
+  if (f) lines.push(`- Most-sold token: **${sym(f.token)}**, ${usd(f.exitUsd)} of exits; ${pct(f.retention)} went back into long-tail tokens${f.topDest ? `, most of that into ${sym(f.topDest)}` : ""}.`);
   if (p) lines.push(`- Biggest single flow: ${sym(p.src)} → ${sym(p.dst)}, ${usd(p.usd)} across ${p.wallets} wallet${p.wallets === 1 ? "" : "s"} (evidence: [sell](https://solscan.io/tx/${p.example.sellTx}), [buy](https://solscan.io/tx/${p.example.buyTx})).`);
   if (winLose) lines.push(`- Among sellers who had bought the token within the window, those at a profit put ${pct(win.retention)}${ciOf(win.retentionCI)} back into long-tail tokens and those at a loss ${pct(loss.retention)}${ciOf(loss.retentionCI)}.`);
   if (stock) lines.push(`- Memecoins → tokenized stocks: ${pct(s.stocks.share, 2)} of exit money, led by ${sym(stock.token)} (${usd(stock.usd)}).`);
@@ -72,6 +74,6 @@ export function writeNote(s: DaySnapshot, prev?: { retention: number } | null): 
   thread.push(`How fast: the median seller who reloaded did it in ${mins(s.reload.medianMinutes)}.\n\nInto majors: ${pct(r.byClass.major)}. Into tokenized stocks: ${pct(r.byClass.stock, 1)}. Not redeployed onchain: ${pct(r.notRedeployed)}.`);
   if (m) thread.push(`Strongest magnet: $${sym(m.token)}, pulling ${usd(m.usd)} of other tokens' exit money from ${m.wallets} wallets that had sold ${m.sources} different tokens.`);
   if (winLose) thread.push(`Winners vs losers (sellers who bought within the window): at a profit, ${pct(win.retention)} went back into the trenches; at a loss, ${pct(loss.retention)}.`);
-  thread.push(`Built on @coingecko_api onchain trades: every edge is a real Solana sell and buy by the same wallet${s.verification?.checked ? `, and ${s.verification.ok}/${s.verification.checked} sampled trade pairs were re-checked onchain` : ""}. Method and open data in the repo. @superteam`);
+  thread.push(`Built on @coingecko_api onchain trades: each flow links two Solana trades by the same wallet${s.verification?.checked ? `; ${s.verification.ok}/${s.verification.checked} pairs, sampled by dollars, were confirmed onchain` : ""}. Method and open data in the repo. @superteam`);
   return { markdown: lines.join("\n") + "\n", thread: thread.map((t) => (t.length <= 280 ? t : t.slice(0, 277) + "…")) };
 }
