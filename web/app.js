@@ -33,8 +33,6 @@ const horizon = () => {
   const h = DAY.rates.horizonHours ?? 24;
   return h === 24 ? "within 24 hours" : h === 1 ? "within an hour" : `within ${h} hours`;
 };
-/** For views measured over everything seen so far rather than at the headline horizon. */
-const soFar = () => (DAY.final ? "within 24 hours" : "so far");
 const tokLink = (a) => `<a class="tok" href="https://solscan.io/token/${esc(a)}" target="_blank" rel="noopener" title="${esc(DAY?.tokens?.[a]?.name || a)}">${esc(sym(a))}</a>`;
 const txLink = (sig, label) => `<a href="https://solscan.io/tx/${esc(sig)}" target="_blank" rel="noopener">${label}</a>`;
 
@@ -173,8 +171,8 @@ function renderRiver() {
   const label = node.append("text").attr("x", lx).attr("y", (d) => (d.y0 + d.y1) / 2).attr("text-anchor", (d) => (d.side === "src" ? "end" : "start"));
   label.append("tspan").attr("class", "node-label").attr("dy", "-0.15em").text((d) => d.name);
   label.append("tspan").attr("class", "node-value").attr("x", lx).attr("dy", "1.25em")
-    .text((d) => (showDollars() ? `${fmtUsd(d.value)} · ` : "") + pct(d.value / DAY.coverage.exitUsdWeighted));
-  $("#river-cap").textContent = `Left: the launchpad each sold token was launched on. Right: what its sellers bought with the proceeds ${DAY.final ? "within 24 hours" : "so far, over every exit (the headline above uses only exits followed for the full horizon)"}. Width is dollars, weighted to stand for all non-bot sellers on the tape. Launchpads under 4% are grouped; majors, stocks or staking under 1% are left out here and shown in the matrix below.`;
+    .text((d) => (showDollars() ? `${fmtUsd(d.value)} · ` : "") + pct(d.value / (DAY.launchpads.exitUsd.reduce((a, v) => a + v, 0) || 1)));
+  $("#river-cap").textContent = `Left: the launchpad each sold token was launched on. Right: what its sellers bought with the proceeds ${horizon()}${DAY.final ? "" : `, over the exits followed that long, like the headline`}. Width is dollars, weighted to stand for all non-bot sellers on the tape. Launchpads under 4% are grouped; majors, stocks or staking under 1% are left out here and shown in the matrix below.`;
 }
 
 function tooltip() {
@@ -309,12 +307,12 @@ function renderWinLose() {
     label: `${esc(g.group)} <small class="note">(${g.wallets ?? "?"} wallets, ${g.lots} exits)</small>`, v: g.retention, color: css("--river"),
     text: `${pct(g.retention)}${g.retentionCI ? ` <small class="note">${pct(g.retentionCI[0])}–${pct(g.retentionCI[1])}</small>` : ""}`,
   })))
-    + `<p class="note">Bar: share back in long-tail tokens ${soFar()}, with a 95% interval. Profit and loss are known only for positions bought within the window, so those two groups are same-day traders; "bought before the window" holds everyone else. Median reload: ${DAY.winnersLosers.map((g) => `${esc(g.group.toLowerCase())} ${mins(g.medianReloadMin)}`).join("; ")}.</p>`;
+    + `<p class="note">Bar: share back in long-tail tokens ${horizon()}, with a 95% interval. Profit and loss are known only for positions bought within the window, so those two groups are same-day traders; "bought before the window" holds everyone else. Median reload: ${DAY.winnersLosers.map((g) => `${esc(g.group.toLowerCase())} ${mins(g.medianReloadMin)}`).join("; ")}.</p>`;
 }
 function renderStocks() {
   const s = DAY.stocks;
   const max = d3.max(s.top, (d) => d.usd) || 1;
-  $("#stocks").innerHTML = `<p><b>${pct(s.share, 2)}</b> of long-tail exit money (${fmtUsd(s.usd)}) went into tokenized stocks and gold ${soFar()}.</p>` +
+  $("#stocks").innerHTML = `<p><b>${pct(s.share, 2)}</b> of long-tail exit money (${fmtUsd(s.usd)}) went into tokenized stocks and gold ${horizon()}.</p>` +
     (s.top.length ? hbars(s.top.slice(0, 6).map((d) => ({ label: tokLink(d.token), v: d.usd / max, color: css("--stocks"), text: fmtUsd(d.usd) }))) : `<p class="note">No followed seller bought a tokenized stock on this day.</p>`);
 }
 
