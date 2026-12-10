@@ -57,6 +57,7 @@ async function init() {
 async function load(day) {
   DAY = await getJson(`/data/days/${day}.json`);
   $("#json-link").href = `/data/days/${day}.json`;
+  $("#note-link").href = `/data/notes/${day}.md`;
   renderLede();
   renderRiver();
   renderFindings();
@@ -333,6 +334,17 @@ $("#connect").addEventListener("click", async () => {
     const key = (res?.publicKey ?? p.publicKey)?.toString();
     if (key) { $("#wallet-addr").value = key; $("#wallet-form").requestSubmit(); }
   } catch { $("#wallet-out").innerHTML = `<p class="err">The wallet did not share its address. Paste it instead.</p>`; }
+});
+
+$("#thread").addEventListener("click", async () => {
+  const btn = $("#thread");
+  try {
+    const r = await fetch(`/data/notes/${DAY.day}.thread.txt`, { cache: "no-cache" });
+    if (!r.ok) throw new Error();
+    await navigator.clipboard.writeText(await r.text());
+    btn.textContent = "Thread copied";
+  } catch { btn.textContent = "No thread for this day yet"; }
+  setTimeout(() => (btn.textContent = "Copy X thread"), 2500);
 });
 
 // --- Share card (1200x675 PNG) ---

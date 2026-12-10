@@ -6,7 +6,10 @@ import { gtLimiter, proLimiter } from "./onchain.ts";
 import { sleep } from "./http.ts";
 import { runFollow } from "./follow.ts";
 import { addDays, dayOf } from "./days.ts";
-import { buildDay, writeSnapshot } from "./build.ts";
+import { buildDay, writeSnapshot, OUT } from "./build.ts";
+import { writeNote } from "./report.ts";
+import { mkdirSync, writeFileSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
 
 const log = (s: string) => console.log(`${new Date().toISOString()} ${s}`);
 const cmd = process.argv[2] ?? "status";
@@ -84,6 +87,12 @@ async function main() {
         const snap = await buildDay(db, day);
         if (!snap) { log(`build ${day}: no followed wallets yet`); continue; }
         writeSnapshot(snap);
+        const idx = JSON.parse(readFileSync(resolve(OUT, "index.json"), "utf8"));
+        const prev = idx.days.filter((d: any) => d.day < day && d.wallets >= 20).at(-1) ?? null;
+        const note = writeNote(snap, prev);
+        mkdirSync(resolve(OUT, "notes"), { recursive: true });
+        writeFileSync(resolve(OUT, "notes", `${day}.md`), note.markdown);
+        writeFileSync(resolve(OUT, "notes", `${day}.thread.txt`), note.thread.join("\n\n---\n\n") + "\n");
         const r = snap.rates;
         log(`build ${day}: wallets=${snap.coverage.wallets} exits=$${Math.round(snap.coverage.exitUsdWeighted)} redeployed=${(r.redeployed * 100).toFixed(1)}% retention=${(r.retention * 100).toFixed(1)}% reload=${snap.reload.medianMinutes?.toFixed(1)}m final=${snap.final}`);
       }
