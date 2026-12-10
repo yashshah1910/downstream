@@ -98,7 +98,7 @@ On day 1 we checked that wallet trades return the same trade IDs as the pool tap
 ## How Solana is used
 
 - **The dataset is Solana onchain swap behaviour.** Every flow on the dashboard links to its two Solana transaction signatures on Solscan.
-- **Onchain verification.** Each build re-fetches 50 reproducibly sampled edges with `getTransaction` from a Solana RPC. It checks that the trader signed both transactions, that the sold token left the signer set in the sale and the bought token arrived in the purchase, and that both balance changes match the token amounts CoinGecko reported (within 2%). This confirms the trades themselves; that the sale's proceeds paid for the buy is the method's assumption. The dashboard shows the result (for example "47 of 50 sampled trades confirmed onchain") and lists each failure with its reason.
+- **Onchain verification.** Each build re-fetches 50 edges, drawn reproducibly in proportion to their dollars, with `getTransaction` from a Solana RPC. It checks that the trader signed both transactions, that the sold token left the signer set in the sale and the bought token arrived in the purchase, and that both balance changes match the token amounts CoinGecko reported (within 2%). This confirms the trades themselves; that the sale's proceeds paid for the buy is the method's assumption. The dashboard shows the result (for example "47 of 50 sampled trades confirmed onchain") and lists each failure with its reason.
 - **Wallet connection (read-only).** "Your flow" can fill in the address from Phantom, Solflare or any injected Solana wallet. Nothing is signed.
 
 ## Demo script (3 minutes)
