@@ -1,6 +1,8 @@
 // Onchain verification: re-checks sampled edges against Solana itself with getTransaction.
 // For an edge "wallet sold A (tx1) and bought B (tx2)" it confirms that the wallet signed both
-// transactions, that its balance of A went down in tx1 and its balance of B went up in tx2.
+// transactions, that its balance of A went down in tx1 and its balance of B went up in tx2, and that
+// those balance changes match the token amounts CoinGecko reported for the two trades (within 2%).
+// This confirms the trades; that the proceeds of tx1 paid for tx2 is the method's assumption (METHODS.md).
 import type { Db } from "./db.ts";
 import { config } from "./config.ts";
 import { RateLimiter, sleep } from "./http.ts";
@@ -57,7 +59,19 @@ export function signedBy(tx: any, wallet: string): boolean {
 
 export interface EdgeCheck { ok: boolean; detail: string; }
 
-export async function verifyEdge(e: { wallet: string; src: string; dst: string; sellTx: string; buyTx: string }): Promise<EdgeCheck> {
+/** Bumped when the checks change, so cached results from older checks are redone. */
+export const CHECK_VERSION = 2;
+export const AMOUNT_TOLERANCE = 0.02;
+
+/** Whether an onchain balance change matches a reported trade amount. Unknown (null) without a reported amount. */
+export function amountMatches(onchain: number, reported: number | null | undefined): boolean | null {
+  if (!reported || !(reported > 0)) return null;
+  return Math.abs(Math.abs(onchain) - reported) <= AMOUNT_TOLERANCE * reported;
+}
+
+const fmtAmt = (v: number) => (Math.abs(v) >= 1000 ? v.toFixed(0) : v.toPrecision(4));
+
+export async function verifyEdge(e: { wallet: string; src: string; dst: string; sellTx: string; buyTx: string; soldAmt?: number | null; boughtAmt?: number | null }): Promise<EdgeCheck> {
   const sell = await getTx(e.sellTx);
   const buy = e.buyTx === e.sellTx ? sell : await getTx(e.buyTx);
   if (!sell || !buy) return { ok: false, detail: "transaction not found" };
@@ -68,21 +82,29 @@ export async function verifyEdge(e: { wallet: string; src: string; dst: string; 
   if (!(sold < 0)) return { ok: false, detail: `no decrease of the sold token (${sold})` };
   if (!(bought > 0)) return { ok: false, detail: `no increase of the bought token (${bought})` };
   if (buy.blockTime < sell.blockTime) return { ok: false, detail: "buy happened before the sale" };
-  return { ok: true, detail: "signer, sale and purchase confirmed" };
+  if (amountMatches(sold, e.soldAmt) === false) return { ok: false, detail: `sold ${fmtAmt(-sold)} onchain, reported ${fmtAmt(e.soldAmt!)}` };
+  if (amountMatches(bought, e.boughtAmt) === false) return { ok: false, detail: `bought ${fmtAmt(bought)} onchain, reported ${fmtAmt(e.boughtAmt!)}` };
+  const amounts = e.soldAmt && e.boughtAmt ? ", amounts match" : "";
+  return { ok: true, detail: `signer, sale and purchase confirmed${amounts}` };
 }
 
 export async function verifyEvidence(db: Db, evidence: { wallet: string; src: string; dst: string; sellTx: string; buyTx: string }[], n = 50,
   log: (s: string) => void = () => {}): Promise<{ checked: number; ok: number; failures: { sellTx: string; buyTx: string; detail: string }[] }> {
-  const get = db.prepare("SELECT ok, detail FROM verifications WHERE sell_tx=? AND buy_tx=?");
-  const put = db.prepare("INSERT OR REPLACE INTO verifications (sell_tx, buy_tx, wallet, ok, detail, checked_at) VALUES (?, ?, ?, ?, ?, ?)");
+  const get = db.prepare("SELECT ok, detail FROM verifications WHERE sell_tx=? AND buy_tx=? AND version=?");
+  const put = db.prepare("INSERT OR REPLACE INTO verifications (sell_tx, buy_tx, wallet, ok, detail, checked_at, version) VALUES (?, ?, ?, ?, ?, ?, ?)");
+  // Net units of a token the wallet gave up in a transaction, as CoinGecko reported its trades.
+  const net = db.prepare(`SELECT COALESCE(SUM(CASE WHEN from_token=? THEN from_amt ELSE 0 END), 0)
+      - COALESCE(SUM(CASE WHEN to_token=? THEN to_amt ELSE 0 END), 0) n FROM trades WHERE tx=? AND wallet=? AND anomalous=0`);
+  const netOut = (tx: string, wallet: string, token: string) => Number((net.get(token, token, tx, wallet) as any)?.n ?? 0);
   let checked = 0, ok = 0;
   const failures: { sellTx: string; buyTx: string; detail: string }[] = [];
   for (const e of evidence.slice(0, n)) {
-    let r = get.get(e.sellTx, e.buyTx) as any;
+    let r = get.get(e.sellTx, e.buyTx, CHECK_VERSION) as any;
     if (!r) {
       try {
-        const c = await verifyEdge(e);
-        put.run(e.sellTx, e.buyTx, e.wallet, c.ok ? 1 : 0, c.detail, Math.floor(Date.now() / 1000));
+        const sold = netOut(e.sellTx, e.wallet, e.src), bought = -netOut(e.buyTx, e.wallet, e.dst);
+        const c = await verifyEdge({ ...e, soldAmt: sold > 0 ? sold : null, boughtAmt: bought > 0 ? bought : null });
+        put.run(e.sellTx, e.buyTx, e.wallet, c.ok ? 1 : 0, c.detail, Math.floor(Date.now() / 1000), CHECK_VERSION);
         r = { ok: c.ok ? 1 : 0, detail: c.detail };
       } catch (err) {
         log(`verify ${e.sellTx.slice(0, 8)}: ${(err as Error).message.slice(0, 100)}`);

@@ -96,8 +96,13 @@ export function openDb(path = config.dbPath): Db {
       ok        INTEGER NOT NULL,
       detail    TEXT,
       checked_at INTEGER NOT NULL,
+      version   INTEGER NOT NULL DEFAULT 1,
       PRIMARY KEY (sell_tx, buy_tx)
     );
   `);
+  // Columns added after the first release of the schema; ALTER fails harmlessly once they exist.
+  for (const sql of ["ALTER TABLE verifications ADD COLUMN version INTEGER NOT NULL DEFAULT 1"]) {
+    try { db.exec(sql); } catch { /* already present */ }
+  }
   return db;
 }
