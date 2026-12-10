@@ -91,7 +91,7 @@ export interface Ranked { token: string; usd: number; wallets: number; sources: 
 /** retention includes rebuys of the token itself; rebuy is that part alone. topDest is the largest other long-tail destination. */
 export interface Feeder { token: string; exitUsd: number; wallets: number; redeployed: number; retention: number; rebuy: number; topDest: string | null; }
 export interface Pair { src: string; dst: string; usd: number; wallets: number; medianLagMin: number | null; example: { sellTx: string; buyTx: string } }
-export interface SourceDetail { exitUsd: number; wallets: number; dests: { token: string; cls: DestClass; usd: number; wallets: number }[]; transitUsd: number; notRedeployedUsd: number; medianReloadMin: number | null; }
+export interface SourceDetail { exitUsd: number; wallets: number; dests: { token: string; cls: DestClass; usd: number; wallets: number }[]; otherUsd: number; otherCount: number; transitUsd: number; notRedeployedUsd: number; medianReloadMin: number | null; }
 
 /**
  * A token's launchpad of origin: its vanity mint suffix when it has one (pump.fun mints end in "pump", so a
@@ -285,10 +285,12 @@ export function computeDayIndex(wallets: WalletInput[], opts: IndexOptions): Day
 
   const sources: Record<string, SourceDetail> = {};
   for (const [token, s] of [...srcMap].sort((a, b) => b[1].exitUsd - a[1].exitUsd).slice(0, 60)) {
+    const all = [...s.dests].map(([d, v]) => ({ token: d, cls: destClass(token, d, opts.meta), usd: v.usd, wallets: v.wallets.size })).sort((a, b) => b.usd - a.usd);
     sources[token] = {
       exitUsd: s.exitUsd, wallets: s.wallets.size,
-      dests: [...s.dests].map(([d, v]) => ({ token: d, cls: destClass(token, d, opts.meta), usd: v.usd, wallets: v.wallets.size }))
-        .sort((a, b) => b.usd - a.usd).slice(0, 12),
+      dests: all.slice(0, 12),
+      // Everything past the top 12, so a token page's bars add up to its exits.
+      otherUsd: all.slice(12).reduce((a, d) => a + d.usd, 0), otherCount: Math.max(0, all.length - 12),
       transitUsd: s.transit,
       notRedeployedUsd: Math.max(0, s.exitUsd - s.any - s.transit),
       medianReloadMin: weightedMedian(s.reload, s.rw),
@@ -321,7 +323,17 @@ export function computeDayIndex(wallets: WalletInput[], opts: IndexOptions): Day
     cells.set(`${row}|Not redeployed`, (cells.get(`${row}|Not redeployed`) ?? 0) + x.w * rest);
   }
   const rows = [...rowsSet].sort((a, b) => b[1] - a[1]).map(([r]) => r).slice(0, 8);
-  const cols = [...[...colSet].sort((a, b) => b[1] - a[1]).map(([c]) => c).slice(0, 7), ...COLS_TAIL];
+  // The top 7 launchpad columns; the rest fold into one, so every row still adds up to its exits.
+  const ranked = [...colSet].sort((a, b) => b[1] - a[1]).map(([c]) => c);
+  const keep = new Set(ranked.slice(0, 7));
+  if (ranked.length > 7) {
+    for (const k of [...cells.keys()]) {
+      const [r, c] = k.split("|");
+      if (COLS_TAIL.includes(c) || keep.has(c)) continue;
+      cells.set(`${r}|Other launchpads`, (cells.get(`${r}|Other launchpads`) ?? 0) + (cells.get(k) ?? 0));
+    }
+  }
+  const cols = [...ranked.slice(0, 7), ...(ranked.length > 7 ? ["Other launchpads"] : []), ...COLS_TAIL];
   const launchpads = {
     rows, cols, exitUsd: rows.map((r) => rowsSet.get(r) ?? 0), wallets: rows.map((r) => rowWallets.get(r)?.size ?? 0), rebuyUsd: rows.map((r) => rebuy.get(r) ?? 0),
     usd: rows.map((r) => cols.map((c) => cells.get(`${r}|${c}`) ?? 0)),

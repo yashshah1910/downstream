@@ -359,6 +359,7 @@ function showToken(addr, scroll) {
   $("#token-pick").value = addr;
   if (!s) { $("#token-detail").innerHTML = `<p class="note">This token is not among the 60 most-sold tokens of the day.</p>`; return; }
   const rows = s.dests.map((d) => ({ label: `${tokLink(d.token)} <small class="note">${d.cls === "same" ? "rebuy" : d.cls === "longtail" ? "" : esc(d.cls)}</small>`, v: d.usd / s.exitUsd, color: css(CLASS_COLOR[d.cls]), text: fmtUsd(d.usd) }));
+  if (s.otherUsd > 0) rows.push({ label: `Other tokens <small class="note">(${s.otherCount})</small>`, v: s.otherUsd / s.exitUsd, color: css("--river"), text: fmtUsd(s.otherUsd) });
   if (s.transitUsd > 0) rows.push({ label: "Parked in a pool's quote asset", v: s.transitUsd / s.exitUsd, color: css("--transit"), text: fmtUsd(s.transitUsd) });
   rows.push({ label: "Not redeployed onchain", v: s.notRedeployedUsd / s.exitUsd, color: css("--bank"), text: fmtUsd(s.notRedeployedUsd) });
   $("#token-detail").innerHTML = `<p>Sellers of ${tokLink(addr)} took out <b>${fmtUsd(s.exitUsd)}</b> (${s.wallets} followed wallets). Median reload into another long-tail token: ${mins(s.medianReloadMin)}. <a href="#t=${esc(addr)}">Link to this view</a></p>` + hbars(rows);
