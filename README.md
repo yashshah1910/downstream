@@ -14,7 +14,13 @@ Every day it publishes one number you can quote, **trenches retention**: the sha
 
 Narrative trackers infer rotation from market-cap shares. Downstream watches it happen, wallet by wallet, across every long-tail token at once. It is not a single-token tracer.
 
-![Today view](docs/screenshots/today.png)
+![Today: the headline sentence and the river from launchpads to destinations](docs/screenshots/today.png)
+
+| Flows with Solscan evidence | Launchpad switching, winners vs losers, stocks | Dark theme |
+|---|---|---|
+| ![Magnets, feeders and top flows](docs/screenshots/flows.png) | ![Launchpad matrix](docs/screenshots/launchpads.png) | ![Today in dark theme](docs/screenshots/today-dark.png) |
+
+Screenshots: `npm start`, then `sh scripts/screenshots.sh` (macOS, headless Chrome).
 
 ## Run it
 
