@@ -1,0 +1,18 @@
+{
+  "name": "downstream",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Where Solana's exit money goes next: a daily cross-token index built from CoinGecko / GeckoTerminal onchain trades.",
+  "type": "module",
+  "engines": { "node": ">=22.18" },
+  "scripts": {
+    "collect": "node --no-warnings src/cli.ts collect",
+    "collect:loop": "node --no-warnings src/cli.ts loop",
+    "build": "node --no-warnings src/cli.ts build",
+    "verify": "node --no-warnings src/cli.ts verify",
+    "start": "node --no-warnings src/server.ts",
+    "status": "node --no-warnings src/cli.ts status",
+    "test": "node --no-warnings --test test/*.test.ts"
+  },
+  "license": "MIT"
+}

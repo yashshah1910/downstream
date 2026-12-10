@@ -1,0 +1,147 @@
+// The collector. One "cycle" refreshes the pool universe when stale and polls the pools that are due.
+// Pool polling is adaptive: a pool whose last 300 trades spanned T seconds is polled again within ~0.6·T,
+// so busy pools are polled often and quiet ones rarely, and the tape has few gaps.
+import type { Db } from "./db.ts";
+import { api, type Doc, type Resource, type TradeAttrs } from "./onchain.ts";
+import { config, hasProKey } from "./config.ts";
+import { QUOTE, LST, MAJOR } from "./tokens.ts";
+import { RateLimiter } from "./http.ts";
+
+const tapeLimiter = new RateLimiter(config.tapeRpm);
+
+const now = () => Math.floor(Date.now() / 1000);
+const UNIVERSE_TTL = 30 * 60;
+const PAGE = 300; // pool trades endpoint returns at most 300 trades
+
+export function upsertPoolsFromDoc(db: Db, doc: Doc<any>, ts = now()): number {
+  const tokens = new Map<string, any>();
+  for (const inc of doc.included ?? []) if (inc.type === "token") tokens.set(inc.id, inc.attributes);
+  const upPool = db.prepare(`
+    INSERT INTO pools (address, name, dex, base_token, quote_token, reserve_usd, vol24_usd, fdv_usd, created_at, first_seen, last_seen)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(address) DO UPDATE SET name=excluded.name, reserve_usd=excluded.reserve_usd,
+      vol24_usd=excluded.vol24_usd, fdv_usd=excluded.fdv_usd, last_seen=excluded.last_seen`);
+  const upTok = db.prepare(`
+    INSERT INTO tokens (address, symbol, name, fdv_usd, updated_at) VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT(address) DO UPDATE SET symbol=excluded.symbol, name=excluded.name,
+      fdv_usd=COALESCE(excluded.fdv_usd, tokens.fdv_usd), updated_at=excluded.updated_at`);
+  let n = 0;
+  for (const p of doc.data) {
+    const a = p.attributes;
+    const baseId = p.relationships?.base_token?.data?.id ?? "";
+    const quoteId = p.relationships?.quote_token?.data?.id ?? "";
+    const dex = p.relationships?.dex?.data?.id ?? null;
+    const base = baseId.replace(/^solana_/, "");
+    const quote = quoteId.replace(/^solana_/, "");
+    if (!base || !quote) continue;
+    const fdv = num(a.fdv_usd);
+    upPool.run(a.address, a.name, dex, base, quote, num(a.reserve_in_usd), num(a.volume_usd?.h24), fdv,
+      a.pool_created_at ? Math.floor(Date.parse(a.pool_created_at) / 1000) : null, ts, ts);
+    for (const [id, addr, isBase] of [[baseId, base, true], [quoteId, quote, false]] as const) {
+      const t = tokens.get(id);
+      if (t) upTok.run(addr, t.symbol ?? null, t.name ?? null, isBase ? fdv : null, ts);
+    }
+    n++;
+  }
+  return n;
+}
+
+const num = (v: unknown): number | null => {
+  const x = typeof v === "string" ? Number(v) : typeof v === "number" ? v : NaN;
+  return Number.isFinite(x) ? x : null;
+};
+
+/** A pool is worth polling only if at least one side is a destination (not just money moving between quotes). */
+export function isInteresting(base: string, quote: string): boolean {
+  const boring = (a: string) => Boolean(QUOTE[a] || LST[a]);
+  if (boring(base) && boring(quote)) return false;
+  if ((MAJOR[base] && boring(quote)) || (MAJOR[quote] && boring(base))) return true; // majors are destinations too
+  return true;
+}
+
+export async function refreshUniverse(db: Db, log: (s: string) => void): Promise<void> {
+  const ts = now();
+  const pages = Math.ceil(config.universeSize / 20);
+  let n = 0;
+  for (let page = 1; page <= pages; page++) n += upsertPoolsFromDoc(db, await api.topPools(page), ts);
+  for (let page = 1; page <= 2; page++) n += upsertPoolsFromDoc(db, await api.trendingPools(page), ts);
+  log(`universe: ${n} pools listed`);
+}
+
+export function insertTrades(db: Db, data: Resource<TradeAttrs>[], source: string, poolFallback = ""): number {
+  const ins = db.prepare(`INSERT OR IGNORE INTO trades
+    (id, source, pool, dex, ts, block, tx, wallet, kind, from_token, to_token, from_amt, to_amt, usd, anomalous)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  let inserted = 0;
+  db.exec("BEGIN");
+  try {
+    for (const t of data) {
+      const a = t.attributes;
+      const r = ins.run(t.id, source, a.pool_address ?? poolFallback, a.pool_dex ?? null,
+        Math.floor(Date.parse(a.block_timestamp) / 1000), a.block_number ?? null, a.tx_hash, a.tx_from_address, a.kind,
+        a.from_token_address, a.to_token_address, num(a.from_token_amount), num(a.to_token_amount),
+        num(a.volume_in_usd) ?? 0, a.is_anomalous ? 1 : 0);
+      inserted += Number(r.changes);
+    }
+    db.exec("COMMIT");
+  } catch (e) {
+    db.exec("ROLLBACK");
+    throw e;
+  }
+  return inserted;
+}
+
+/** Next poll delay from how much time the last page of trades covered. */
+export function nextDelay(count: number, spanSec: number, inserted: number): number {
+  if (count < PAGE) return Math.min(15 * 60, Math.max(4 * 60, spanSec * 0.6 || 10 * 60)); // full window fits: poll lazily
+  const base = Math.max(45, Math.min(10 * 60, spanSec * 0.6));
+  return inserted >= count ? Math.max(45, base / 2) : base; // all new = we may have missed some; hurry up
+}
+
+export async function pollPool(db: Db, pool: { address: string; dex: string | null }): Promise<number> {
+  const doc = await api.poolTrades(pool.address, config.minTradeUsd);
+  const rows = doc.data.map((t) => ({ ...t, attributes: { ...t.attributes, pool_dex: t.attributes.pool_dex ?? pool.dex ?? undefined } }));
+  const inserted = insertTrades(db, rows, "pool", pool.address);
+  const times = rows.map((t) => Date.parse(t.attributes.block_timestamp) / 1000);
+  const span = times.length ? Math.max(...times) - Math.min(...times) : 0;
+  const ts = now();
+  db.prepare(`UPDATE pools SET last_polled=?, polls=polls+1, due_at=?, last_trade_ts=COALESCE(?, last_trade_ts),
+      saturated=saturated+? WHERE address=?`)
+    .run(ts, ts + Math.round(nextDelay(rows.length, span, inserted)), times.length ? Math.max(...times) : null,
+      rows.length >= PAGE && inserted >= rows.length && rows.length > 0 ? 1 : 0, pool.address);
+  return inserted;
+}
+
+export interface CycleResult { polled: number; inserted: number; errors: number; }
+
+/** Poll due pools for up to `budgetSec` seconds. */
+export async function cycle(db: Db, budgetSec: number, log: (s: string) => void): Promise<CycleResult> {
+  const started = now();
+  const lastUniverse = (db.prepare("SELECT MAX(last_seen) m FROM pools").get() as any)?.m ?? 0;
+  if (started - lastUniverse > UNIVERSE_TTL) {
+    try { await refreshUniverse(db, log); } catch (e) { log(`universe refresh failed: ${(e as Error).message}`); }
+  }
+  const res: CycleResult = { polled: 0, inserted: 0, errors: 0 };
+  const cutoff = started - 2 * UNIVERSE_TTL; // drop pools that fell out of the listings
+  const concurrency = 1; // keyless: bounded by gtLimiter; pro: bounded by tapeLimiter (budget, not speed)
+  while (now() - started < budgetSec) {
+    const due = db.prepare(`SELECT address, dex, base_token, quote_token FROM pools
+      WHERE last_seen >= ? AND due_at <= ? ORDER BY due_at ASC, vol24_usd DESC LIMIT ?`).all(cutoff, now(), concurrency * 4) as any[];
+    const batch = due.filter((p) => isInteresting(p.base_token, p.quote_token)).slice(0, concurrency);
+    // pools that are not interesting get pushed far out so they stop surfacing
+    for (const p of due) if (!isInteresting(p.base_token, p.quote_token))
+      db.prepare("UPDATE pools SET due_at=? WHERE address=?").run(now() + 86400, p.address);
+    if (!batch.length) break;
+    if (hasProKey()) await tapeLimiter.take();
+    const results = await Promise.allSettled(batch.map((p) => pollPool(db, p).catch((e) => {
+      db.prepare("UPDATE pools SET due_at=? WHERE address=?").run(now() + 300, p.address); // back off this pool
+      throw e;
+    })));
+    for (const r of results) {
+      res.polled++;
+      if (r.status === "fulfilled") res.inserted += r.value;
+      else { res.errors++; log(`poll error: ${(r.reason as Error).message.slice(0, 160)}`); }
+    }
+  }
+  return res;
+}

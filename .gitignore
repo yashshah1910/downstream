@@ -1,0 +1,12 @@
+# secrets
+.env
+.env.*
+!.env.example
+# local data
+data/*.sqlite
+data/*.sqlite-*
+data/cache/
+data/logs/
+data/*.pid
+node_modules/
+.DS_Store
