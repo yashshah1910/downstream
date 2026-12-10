@@ -172,3 +172,12 @@ test("proceeds still parked when observation ends inside the window are undecide
   const closed = attribute([sw(0, "A", "WBTC", 100)], { isMoney, isTransit, observedUntil: 25 * H });
   assert.deepEqual(closed.edges.map((e) => [e.dst, e.held]), [["WBTC", true]]);
 });
+
+test("a route with a gap (meme → WBTC → cbBTC, then a money leg) is an exit, not a cbBTC hold", () => {
+  const isTransit = (t: string) => t === "WBTC" || t === "cbBTC";
+  const tx = "gap";
+  const swaps = [sw(0, "MEME", "WBTC", 100, tx), sw(0, "WBTC", "cbBTC", 100, tx), sw(0, USDC, SOL, 100, tx), sw(600, SOL, "B", 100)];
+  const r = attribute(swaps, { isMoney, isTransit, windowSec: 24 * H, observedUntil: 48 * H });
+  assert.equal(r.edges.filter((e) => e.held).length, 0);
+  close(r.edges.filter((e) => e.dst === "B").reduce((a, e) => a + e.usd, 0), 100);
+});

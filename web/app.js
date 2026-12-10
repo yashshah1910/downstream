@@ -4,7 +4,7 @@ const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v
 const CLASS_COLOR = { longtail: "--river", same: "--shallows", major: "--majors", stock: "--stocks", lst: "--lst", transit: "--transit", none: "--bank" };
 const CLASS_LABEL = {
   longtail: "Other long-tail tokens", same: "Same token again", major: "Majors (JUP, BONK, WBTC…)",
-  stock: "Tokenized stocks & gold", lst: "Liquid staking (JitoSOL…)", transit: "In transit (still in a pool's quote asset)", none: "Not redeployed onchain",
+  stock: "Tokenized stocks & gold", lst: "Liquid staking (JitoSOL…)", transit: "Parked in a pool's quote asset", none: "Not redeployed onchain",
 };
 
 const fmtUsd = (v) => {
@@ -102,7 +102,7 @@ function renderLede() {
   const t = DAY.tape, smp = DAY.sampling;
   const examined = (smp?.followed ?? c.wallets) + (smp?.bots ?? 0);
   $("#lede-sub").textContent =
-    `Retention${ci}. ${pct(r.redeployed)} went into any token, including ${pct(r.byClass.major)} into majors and ${pct(r.byClass.stock, 1)} into tokenized stocks${(r.held?.major ?? 0) + (r.held?.stock ?? 0) > 0.005 ? `, though ${pct((r.held.major ?? 0) + (r.held.stock ?? 0), 1)} of exit money in those two only stayed in a pool's quote asset rather than being bought` : ""}; ${r.inTransit > 0.005 ? `${pct(r.inTransit)} was still in transit through a pool's quote asset and ` : ""}${pct(r.notRedeployed)} was not redeployed onchain ${within}. Median reload: ${mins(DAY.reload.medianMinutes)}${(r.horizonHours ?? 24) < 24 ? ` (among reloads ${within})` : ""}.`;
+    `Retention${ci}. ${pct(r.redeployed)} bought some token, including ${pct(r.byClass.major)} majors and ${pct(r.byClass.stock, 1)} tokenized stocks; ${r.inTransit > 0.005 ? `${pct(r.inTransit)} stayed parked in the pool's quote asset (WBTC, a stock) with no onward trade CoinGecko indexed, and ` : ""}${pct(r.notRedeployed)} was not redeployed onchain ${within}. Median reload: ${mins(DAY.reload.medianMinutes)}${(r.horizonHours ?? 24) < 24 ? ` (among reloads ${within})` : ""}.`;
   $("#lede-meta").textContent =
     `Bots and market makers, ${pct(t.exitUsd ? t.botExitUsd / t.exitUsd : 0)} of exit dollars on the tape, are set aside. ` +
     `${examined.toLocaleString()}${smp?.sampled ? ` of ${smp.sampled.toLocaleString()}` : ""} sampled sellers examined (${(smp?.followed ?? c.wallets).toLocaleString()} people followed, ${(smp?.bots ?? 0).toLocaleString()} found to be bots).` +
@@ -314,7 +314,7 @@ function renderWinLose() {
 function renderStocks() {
   const s = DAY.stocks;
   const max = d3.max(s.top, (d) => d.usd) || 1;
-  $("#stocks").innerHTML = `<p><b>${pct(s.share, 2)}</b> of long-tail exit money (${fmtUsd(s.usd)}) bought tokenized stocks and gold ${horizon()}.${s.heldShare > 0.0005 ? ` Another ${pct(s.heldShare, 2)} stayed in a stock that was the sold token's quote asset: a hold, not a choice, so it is left out here.` : ""}</p>` +
+  $("#stocks").innerHTML = `<p><b>${pct(s.share, 2)}</b> of long-tail exit money (${fmtUsd(s.usd)}) bought tokenized stocks and gold ${horizon()}. Proceeds that only stayed in a stock that quoted the sold token's pool are not counted: that is a hold, not a choice.</p>` +
     (s.top.length ? hbars(s.top.slice(0, 6).map((d) => ({ label: tokLink(d.token), v: d.usd / max, color: css("--stocks"), text: fmtUsd(d.usd) }))) : `<p class="note">No followed seller bought a tokenized stock on this day.</p>`);
 }
 
@@ -333,7 +333,7 @@ function showToken(addr, scroll) {
   $("#token-pick").value = addr;
   if (!s) { $("#token-detail").innerHTML = `<p class="note">This token is not among the 60 most-sold tokens of the day.</p>`; return; }
   const rows = s.dests.map((d) => ({ label: `${tokLink(d.token)} <small class="note">${d.cls === "same" ? "rebuy" : d.cls === "longtail" ? "" : esc(d.cls)}</small>`, v: d.usd / s.exitUsd, color: css(CLASS_COLOR[d.cls]), text: fmtUsd(d.usd) }));
-  if (s.transitUsd > 0) rows.push({ label: "In transit (still in a pool's quote asset)", v: s.transitUsd / s.exitUsd, color: css("--transit"), text: fmtUsd(s.transitUsd) });
+  if (s.transitUsd > 0) rows.push({ label: "Parked in a pool's quote asset", v: s.transitUsd / s.exitUsd, color: css("--transit"), text: fmtUsd(s.transitUsd) });
   rows.push({ label: "Not redeployed onchain", v: s.notRedeployedUsd / s.exitUsd, color: css("--bank"), text: fmtUsd(s.notRedeployedUsd) });
   $("#token-detail").innerHTML = `<p>Sellers of ${tokLink(addr)} took out <b>${fmtUsd(s.exitUsd)}</b> (${s.wallets} followed wallets). Median reload into another long-tail token: ${mins(s.medianReloadMin)}. <a href="#t=${esc(addr)}">Link to this view</a></p>` + hbars(rows);
   if (scroll) { history.replaceState(null, "", `#t=${addr}`); $("#token").scrollIntoView(); }

@@ -111,7 +111,7 @@ const HOP_TOLERANCE_AMT = 0.02;
  * A -> PUMP -> SOL becomes "sold A"; SOL -> X -> SOL (arbitrage) becomes nothing; A -> X -> B becomes a direct A -> B.
  * Single-leg transactions pass through untouched.
  */
-export function netTransactions(swaps: Swap[], isMoney: (t: string) => boolean): { legs: Swap[]; arbTxs: number } {
+export function netTransactions(swaps: Swap[], isMoney: (t: string) => boolean, isTransit: (t: string) => boolean = () => false): { legs: Swap[]; arbTxs: number; gapTxs: number } {
   const byTx = new Map<string, Swap[]>();
   for (const s of swaps) {
     if (s.anomalous || !(s.usd > 0)) continue;
@@ -120,7 +120,7 @@ export function netTransactions(swaps: Swap[], isMoney: (t: string) => boolean):
     byTx.set(s.tx, arr);
   }
   const legs: Swap[] = [];
-  let arbTxs = 0;
+  let arbTxs = 0, gapTxs = 0;
   for (const [tx, group] of byTx) {
     if (group.length === 1) { legs.push(group[0]); continue; }
     const flow = new Map<string, { inUsd: number; outUsd: number; inAmt: number; outAmt: number; amts: boolean; dex: string | null }>();
@@ -148,6 +148,10 @@ export function netTransactions(swaps: Swap[], isMoney: (t: string) => boolean):
       if (net < 0) sent.push({ t, usd: -net, amt: Math.max(0, x.outAmt - x.inAmt), dex: x.dex });
       else got.push({ t, usd: net, amt: Math.max(0, x.inAmt - x.outAmt), dex: x.dex });
     }
+    // A route with a gap: the wallet ends up "holding" a pass-through asset (cbBTC) while the same transaction
+    // also delivers money (…→ SOL). The leg in between went through a pool CoinGecko does not index, so the
+    // pass-through asset was sold on, not kept: treat it as money.
+    if (got.length && got.every((g) => isTransit(g.t)) && group.some((s) => isMoney(s.to))) { got.length = 0; gapTxs++; }
     if (!sent.length && !got.length) { if (hops) arbTxs++; continue; }
     const first = group.reduce((a, b) => (a.id < b.id ? a : b));
     const base = { ts: first.ts, tx, pool: first.pool };
@@ -170,7 +174,7 @@ export function netTransactions(swaps: Swap[], isMoney: (t: string) => boolean):
       legs.push({ ...base, id: `${tx}#${k++}`, dex: b.dex, from: MONEY, to: b.t, usd, toAmt: (b.amt * usd) / b.usd });
     }
   }
-  return { legs, arbTxs };
+  return { legs, arbTxs, gapTxs };
 }
 
 /** Placeholder for "some quote asset" in netted legs. */
@@ -217,7 +221,7 @@ export function attribute(swaps: Swap[], opts: AttributionOptions): AttributionR
   };
   const windowSec = opts.windowSec ?? DAY;
   const method = opts.method ?? "fifo";
-  const { legs, arbTxs } = netTransactions(swaps, isMoney);
+  const { legs, arbTxs } = netTransactions(swaps, isMoney, isTransit);
   const lots: Lot[] = [];
   const open: Lot[] = [];
   const edges: Edge[] = [];

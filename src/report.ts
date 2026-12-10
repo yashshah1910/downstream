@@ -57,9 +57,8 @@ export function writeNote(s: DaySnapshot, prev?: { retention: number; horizonHou
   if (s.final) lines.push(range[1] - range[0] < 0.005
     ? `- Matching sales to buys oldest-first or newest-first gives the same ${pct(range[0])}.`
     : `- Matching sales to buys oldest-first or newest-first gives ${pct(range[0])}–${pct(range[1])}.`);
-  const heldNote = (c: "major" | "stock") => ((r.held?.[c] ?? 0) > 0.0005 ? ` (${pct(r.held[c], 1)} of it held in a pool's quote asset, not bought)` : "");
-  lines.push(`- Into any token: ${pct(r.redeployed)}. Majors ${pct(r.byClass.major)}${heldNote("major")}, tokenized stocks and gold ${pct(r.byClass.stock, 1)}${heldNote("stock")}, liquid staking ${pct(r.byClass.lst, 1)}.`);
-  if ((r.inTransit ?? 0) > 0.005) lines.push(`- Still in transit through a pool's quote asset (WBTC, a stock) ${within.toLowerCase()}: ${pct(r.inTransit)}.`);
+  lines.push(`- Bought any token: ${pct(r.redeployed)}. Majors ${pct(r.byClass.major)}, tokenized stocks and gold ${pct(r.byClass.stock, 1)}, liquid staking ${pct(r.byClass.lst, 1)}.`);
+  if ((r.inTransit ?? 0) > 0.005) lines.push(`- Parked in the pool's quote asset (WBTC, a stock) ${within.toLowerCase()}, with no onward trade CoinGecko indexed: ${pct(r.inTransit)}.`);
   lines.push(`- Not redeployed onchain ${within.toLowerCase()}: ${pct(r.notRedeployed)}.`);
   const censored = h < 24 ? ` (counting only reloads ${within.toLowerCase()})` : "";
   lines.push(`- Median time from a sale to the next long-tail buy: ${mins(s.reload.medianMinutes)}${censored}. Within one hour, ${pct(r.byLag.find((l) => l.within === "1h")?.retention ?? 0)} was already back.`);
@@ -78,7 +77,7 @@ export function writeNote(s: DaySnapshot, prev?: { retention: number; horizonHou
 
   const thread: string[] = [];
   thread.push(`Where did Solana's exit money go on ${dayLabel(s.day)}?\n\n${showDollars(s) ? `Non-bot sellers took ${usd(c.exitUsdWeighted)} out of long-tail tokens. ${within}, ${pct(r.retention)} was back in long-tail tokens.` : `${within}, ${pct(r.retention)} of what non-bot sellers took out of long-tail tokens was back in long-tail tokens.`}${s.final ? "" : " (provisional)"}${cuts.length > 1 ? ` Depending on where the bot line is drawn, ${pct(Math.min(...cuts))}–${pct(Math.max(...cuts))}.` : ""}\n\nWe followed the wallets. 🧵`);
-  thread.push(`How fast: the median seller who reloaded did it in ${mins(s.reload.medianMinutes)}${censored}.\n\n${within}: bought majors ${pct(r.byClass.major - (r.held?.major ?? 0))}, bought tokenized stocks ${pct(r.byClass.stock - (r.held?.stock ?? 0), 1)}${(r.inTransit ?? 0) > 0.005 ? `, still in transit ${pct(r.inTransit)}` : ""}, not redeployed onchain ${pct(r.notRedeployed)}.`);
+  thread.push(`How fast: the median seller who reloaded did it in ${mins(s.reload.medianMinutes)}${censored}.\n\n${within}: bought majors ${pct(r.byClass.major)}, bought tokenized stocks ${pct(r.byClass.stock, 1)}${(r.inTransit ?? 0) > 0.005 ? `, parked in a pool's quote asset ${pct(r.inTransit)}` : ""}, not redeployed onchain ${pct(r.notRedeployed)}.`);
   if (m) thread.push(`Strongest magnet: $${sym(m.token)}, pulling ${usd(m.usd)} of other tokens' exit money from ${m.wallets} wallets that had sold ${m.sources} different tokens.`);
   if (winLose) thread.push(`Winners vs losers (sellers who bought within the window): at a profit, ${pct(win.retention)} went back into the trenches; at a loss, ${pct(loss.retention)}.`);
   thread.push(`Built on @coingecko_api onchain trades: each flow links two Solana trades by the same wallet${s.verification?.checked ? `; ${s.verification.ok}/${s.verification.checked} pairs, sampled by dollars, were confirmed onchain` : ""}. Method and open data in the repo. @superteam`);

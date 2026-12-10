@@ -182,7 +182,8 @@ test("a tokenized stock that only quotes the sold token's pool is a pass-through
 test("magnets rank long-tail tokens only; holds in a pool's quote asset are not flows", () => {
   const ws = ["a", "b", "c"].map((w) => wallet(w, 1, [sw(0, "MEME1", JUP, 100)])); // sold into a JUP-quoted pool, kept the JUP
   const r = computeDayIndex(ws, { dayStart: D0, meta, bootstrap: 0 });
-  close(r.rates.byClass.major, 1);
+  close(r.rates.byClass.major, 0); // kept, not bought: parked in the pool's quote asset
+  close(r.rates.inTransit, 1);
   assert.equal(r.magnets.length, 0);
   assert.equal(r.pairs.length, 0);
 });
@@ -261,8 +262,8 @@ test("a stock that quoted the sold pool and is never sold is a hold, not a stock
   const ws = ["a", "b", "c"].map((id) => wallet(id, 1, [sw(0, "SC", "STOCKx", 100)]));
   for (const w of ws) w.observedUntil = D0 + 49 * H;
   const r = computeDayIndex(ws, { dayStart: D0, meta: isT, bootstrap: 0 });
-  close(r.rates.byClass.stock, 1);
-  close(r.rates.held.stock, 1);
+  close(r.rates.byClass.stock, 0);
+  close(r.rates.inTransit, 1); // parked at 24 hours: not a purchase
+  close(r.rates.notRedeployed, 0);
   close(r.stocks.share, 0);
-  close(r.stocks.heldShare, 1);
 });

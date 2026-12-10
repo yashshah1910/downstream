@@ -55,12 +55,10 @@ export interface DayIndex {
     horizonHours: number;
     horizonCoverage: number;
     redeployed: number; // any destination within the horizon
-    /** Still parked in a pool's quote asset (WBTC, a stock) at the horizon; counted neither way until the window closes. */
+    /** Parked in a pool's quote asset (WBTC, a stock) at the horizon: neither a purchase nor idle money. At 24 hours, the holds. */
     inTransit: number;
     retention: number; // back into long-tail tokens (other or same)
     byClass: Record<DestClass, number>;
-    /** The part of each class that is a hold of a pool's quote asset, not a purchase. */
-    held: Record<DestClass, number>;
     notRedeployed: number;
     redeployedCI: [number, number] | null;
     retentionCI: [number, number] | null;
@@ -73,7 +71,7 @@ export interface DayIndex {
   pairs: Pair[];
   /** rebuyUsd: per row, money that went back into the very token sold (inside its own launchpad's column). */
   launchpads: { rows: string[]; cols: string[]; usd: number[][]; exitUsd: number[]; rebuyUsd: number[] };
-  stocks: { share: number; usd: number; heldUsd: number; heldShare: number; top: Ranked[] };
+  stocks: { share: number; usd: number; top: Ranked[] };
   winnersLosers: { group: string; exitUsd: number; lots: number; wallets: number; retention: number; retentionCI: [number, number] | null; redeployed: number; medianReloadMin: number | null }[];
   sources: Record<string, SourceDetail>;
   /** A reproducible sample of edges drawn in proportion to their weighted dollars, for onchain verification. */
@@ -100,7 +98,7 @@ export function destClass(src: string, dst: string, meta: IndexOptions["meta"]):
   return c === "quote" ? "lst" : c; // quote cannot be a destination (attribution only emits token buys)
 }
 
-interface ExitRec { wallet: string; w: number; stratum: number; lot: Lot; edges: Edge[]; complete: boolean; observedSec: number; pnl: number | null; }
+interface ExitRec { wallet: string; w: number; stratum: number; lot: Lot; edges: Edge[]; heldUsd: number; complete: boolean; observedSec: number; pnl: number | null; }
 
 /** Units of `token` a transaction gave up, net, across all its legs (a sale split over several pools). */
 export function soldAmount(swaps: Swap[], tx: string, token: string): number | null {
@@ -150,7 +148,11 @@ export function computeDayIndex(wallets: WalletInput[], opts: IndexOptions): Day
       if (lot.ts < d0 || lot.ts >= d1) continue;
       if (classify(lot.token, opts.meta(lot.token)) !== "longtail") continue;
       exits.push({
-        wallet: wi.wallet, w: wi.weight, stratum: wi.stratum, lot, edges: byLot.get(lot.idx) ?? [],
+        // A hold (proceeds still in a pool's quote asset when the window closes) is not a purchase: often the
+        // onward leg went through a pool CoinGecko does not index. It is kept apart as "parked", never redeployed.
+        wallet: wi.wallet, w: wi.weight, stratum: wi.stratum, lot,
+        edges: (byLot.get(lot.idx) ?? []).filter((e) => !e.held),
+        heldUsd: (byLot.get(lot.idx) ?? []).filter((e) => e.held).reduce((a, e) => a + e.usd, 0),
         complete: wi.observedUntil >= lot.ts + windowSec,
         observedSec: Math.max(0, Math.min(windowSec, wi.observedUntil - lot.ts)),
         pnl: roundTripPnl(wi.swaps, lot.token, lot.ts, lot.usd, soldAmount(wi.swaps, lot.tx, lot.token)),
@@ -175,11 +177,10 @@ export function computeDayIndex(wallets: WalletInput[], opts: IndexOptions): Day
   const byClass = Object.fromEntries(DEST_CLASSES.map((c) => [c, hW ? hsum((x) => edgeUsd(x, (e) => inH(e) && cls(e) === c)) / hW : 0])) as Record<DestClass, number>;
   const redeployed = hW ? hsum((x) => edgeUsd(x, inH)) / hW : 0;
   const retention = byClass.longtail + byClass.same;
-  // Of each class, the part that is a hold: proceeds left in a pool's quote asset (WBTC, a stock) for the
-  // whole window, rather than bought. Shown apart so "rotation into stocks" means a purchase.
-  const held = Object.fromEntries(DEST_CLASSES.map((c) => [c, hW ? hsum((x) => edgeUsd(x, (e) => inH(e) && !!e.held && cls(e) === c)) / hW : 0])) as Record<DestClass, number>;
-  // Proceeds still parked in a pool's quote asset at the horizon: neither redeployed nor idle yet.
-  const inTransit = hW ? hsum((x) => inTransitAt(x.lot, H, windowSec)) / hW : 0;
+  // Proceeds still parked in a pool's quote asset at the horizon (WBTC, a stock): not a choice of asset,
+  // and not idle money either. At 24 hours these are the holds; earlier, whatever has not moved on yet.
+  const parkedAt = (x: ExitRec) => (H >= windowSec ? x.heldUsd : inTransitAt(x.lot, H, windowSec));
+  const inTransit = hW ? hsum(parkedAt) / hW : 0;
 
   // Bootstrap over wallets (the sampling unit), not over exits, within each sampling stratum.
   const perWallet = new Map<string, { w: number; stratum: number; den: number; any: number; ret: number }>();
@@ -235,7 +236,7 @@ export function computeDayIndex(wallets: WalletInput[], opts: IndexOptions): Day
     s.any += x.w * edgeUsd(x);
     s.ret += x.w * edgeUsd(x, isRetained);
     s.same += x.w * edgeUsd(x, (e) => e.src === e.dst);
-    s.transit += x.w * inTransitAt(x.lot, H, windowSec);
+    s.transit += x.w * parkedAt(x);
     const lt = x.edges.filter((e) => cls(e) === "longtail").map((e) => e.lag);
     if (lt.length) { s.reload.push(Math.min(...lt) / 60); s.rw.push(x.w); }
     srcMap.set(x.lot.token, s);
@@ -303,7 +304,7 @@ export function computeDayIndex(wallets: WalletInput[], opts: IndexOptions): Day
       cells.set(`${row}|${col}`, (cells.get(`${row}|${col}`) ?? 0) + x.w * e.usd);
       used += e.usd;
     }
-    const transit = Math.min(Math.max(0, x.lot.usd - used), inTransitAt(x.lot, H, windowSec));
+    const transit = Math.min(Math.max(0, x.lot.usd - used), parkedAt(x));
     cells.set(`${row}|In transit`, (cells.get(`${row}|In transit`) ?? 0) + x.w * transit);
     const rest = Math.max(0, x.lot.usd - used - transit);
     cells.set(`${row}|Not redeployed`, (cells.get(`${row}|Not redeployed`) ?? 0) + x.w * rest);
@@ -315,12 +316,9 @@ export function computeDayIndex(wallets: WalletInput[], opts: IndexOptions): Day
     usd: rows.map((r) => cols.map((c) => cells.get(`${r}|${c}`) ?? 0)),
   };
 
-  // Stock purchases only; holds of a stock that quoted the sold token's pool are counted apart (heldUsd).
   const stockMap = new Map<string, { usd: number; wallets: Set<string>; sources: Set<string> }>();
-  let stockHeldUsd = 0;
   for (const x of vx) for (const e of x.edges) {
     if (cls(e) !== "stock") continue;
-    if (e.held) { stockHeldUsd += x.w * e.usd; continue; }
     const m = stockMap.get(e.dst) ?? { usd: 0, wallets: new Set(), sources: new Set() };
     m.usd += x.w * e.usd; m.wallets.add(x.wallet); m.sources.add(e.src);
     stockMap.set(e.dst, m);
@@ -372,11 +370,11 @@ export function computeDayIndex(wallets: WalletInput[], opts: IndexOptions): Day
       sourceTokens: srcMap.size,
       windowComplete: exitW ? completeUsd / exitW : 0,
     },
-    rates: { horizonHours: H / 3600, horizonCoverage: exitW ? hW / exitW : 0, redeployed, retention, byClass, held, inTransit, notRedeployed: Math.max(0, 1 - redeployed - inTransit), redeployedCI, retentionCI, byLag },
+    rates: { horizonHours: H / 3600, horizonCoverage: exitW ? hW / exitW : 0, redeployed, retention, byClass, inTransit, notRedeployed: Math.max(0, 1 - redeployed - inTransit), redeployedCI, retentionCI, byLag },
     reload: { medianMinutes: weightedMedian(reloadVals, reloadW), medianMinutesUsd: weightedMedian(reloadVals, reloadUsdW), lots: reloadVals.length },
     magnets, feeders, pairs, launchpads,
     stocks: {
-      share: hW ? stockUsd / hW : 0, usd: stockUsd, heldUsd: stockHeldUsd, heldShare: hW ? stockHeldUsd / hW : 0,
+      share: hW ? stockUsd / hW : 0, usd: stockUsd,
       top: [...stockMap].map(([token, m]) => ({ token, usd: m.usd, wallets: m.wallets.size, sources: m.sources.size }))
         .filter((m) => m.wallets >= MIN_WALLETS).sort((a, b) => b.usd - a.usd).slice(0, 10),
     },
