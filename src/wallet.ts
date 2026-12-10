@@ -7,6 +7,7 @@ import type { Db } from "./db.ts";
 import { tokenMetaMap } from "./follow.ts";
 
 const BASE58 = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+const WINDOW_SEC = 86_400;
 const cache = new Map<string, { at: number; body: unknown }>();
 
 export async function walletFlow(db: Db, wallet: string): Promise<unknown> {
@@ -29,8 +30,10 @@ export async function walletFlow(db: Db, wallet: string): Promise<unknown> {
   } while (cursor && ++pages < 5);
   const meta = tokenMetaMap(db);
   const m = (a: string) => meta.get(a) ?? undefined;
-  const r = attribute(swaps, { isMoney: (t) => classify(t, m(t)) === "quote", isTransit: (t) => ["major", "lst", "stock"].includes(classify(t, m(t))) });
-  const lots = r.lots.filter((l) => classify(l.token, m(l.token)) === "longtail");
+  const r = attribute(swaps, { isMoney: (t) => classify(t, m(t)) === "quote", isTransit: (t) => ["major", "lst", "stock"].includes(classify(t, m(t))), observedUntil: to });
+  // Like the index, read at 24 hours: only exits whose 24-hour window has closed count.
+  const allLots = r.lots.filter((l) => classify(l.token, m(l.token)) === "longtail");
+  const lots = allLots.filter((l) => l.ts <= to - WINDOW_SEC);
   const lotIdx = new Set(lots.map((l) => l.idx));
   const edges = r.edges.filter((e) => lotIdx.has(e.lot));
   const exitUsd = lots.reduce((a, l) => a + l.usd, 0);
@@ -42,7 +45,7 @@ export async function walletFlow(db: Db, wallet: string): Promise<unknown> {
   for (const e of edges) if (e.src !== e.dst) dests.set(e.dst, (dests.get(e.dst) ?? 0) + e.usd);
   const body = {
     wallet, from, to, trades: swaps.length, truncated: Boolean(cursor),
-    exits: lots.length, exitUsd,
+    exits: lots.length, exitUsd, recentExits: allLots.length - lots.length,
     redeployed: exitUsd ? edges.reduce((a, e) => a + e.usd, 0) / exitUsd : 0,
     retention: exitUsd ? (byClass.longtail + byClass.same) / exitUsd : 0,
     byClass: Object.fromEntries(Object.entries(byClass).map(([k, v]) => [k, exitUsd ? v / exitUsd : 0])),

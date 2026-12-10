@@ -260,7 +260,9 @@ function renderHistory() {
   };
   if (full.length) tag(full.at(-1), full.at(-1).retention, "within 24 hours", css("--river"));
   if (hour.length) tag(hour.at(-1), hour.at(-1).ret1h, "within an hour", css("--shallows"));
-  svg.selectAll("circle.hour").data(hour).join("circle").attr("class", "hour").attr("cx", (d) => x(d.day)).attr("cy", (d) => y(d.ret1h)).attr("r", 3).attr("fill", css("--shallows"));
+  // Hollow: fewer than 90% of the day's sampled sellers examined yet, so the point may still move.
+  svg.selectAll("circle.hour").data(hour).join("circle").attr("class", "hour").attr("cx", (d) => x(d.day)).attr("cy", (d) => y(d.ret1h)).attr("r", 3.5)
+    .attr("fill", (d) => ((d.followRate ?? 1) >= 0.9 ? css("--shallows") : css("--paper"))).attr("stroke", css("--shallows")).attr("stroke-width", 1.5);
   const fng = (IDX.fearGreed ?? []).filter(([d]) => x(d) !== undefined);
   if (fng.length > 1) {
     svg.append("path").datum(fng).attr("fill", "none").attr("stroke", css("--stocks")).attr("stroke-width", 1.5).attr("stroke-dasharray", "4 3")
@@ -379,12 +381,15 @@ $("#wallet-form").addEventListener("submit", async (e) => {
     const w = await r.json();
     if (!r.ok) throw new Error(w.error || "Lookup failed.");
     if (!w.exits) { out.innerHTML = `<p>This wallet sold no long-tail Solana tokens in the last 7 days (${w.trades} trades seen), so there is no flow to compare.</p>`; return; }
-    const crowd = DAY.rates;
+    // Compare at 24 hours: the open day if it is read that long, else the latest day that is.
+    const day24 = (DAY.rates.horizonHours ?? 24) === 24 ? null : [...IDX.days].reverse().find((d) => (d.horizonHours ?? 24) === 24 && d.wallets >= 20);
+    const crowd = day24 ? { retention: day24.retention, notRedeployed: Math.max(0, 1 - day24.redeployed) } : DAY.rates;
+    const crowdReload = day24 ? day24.reloadMin : DAY.reload.medianMinutes;
     out.innerHTML = `<div class="vs">
       <div><div class="k">Back into long-tail tokens</div><div class="v">${pct(w.retention)}</div><div class="c">crowd ${pct(crowd.retention)}</div></div>
-      <div><div class="k">Median reload</div><div class="v">${mins(w.medianReloadMin)}</div><div class="c">crowd ${mins(DAY.reload.medianMinutes)}</div></div>
+      <div><div class="k">Median reload</div><div class="v">${mins(w.medianReloadMin)}</div><div class="c">crowd ${mins(crowdReload)}</div></div>
       <div><div class="k">Not redeployed onchain</div><div class="v">${pct(Math.max(0, 1 - w.redeployed))}</div><div class="c">crowd ${pct(crowd.notRedeployed)}</div></div>
-    </div><p>${w.exits} exits worth ${fmtUsd(w.exitUsd)} in the last 7 days${w.truncated ? " (very active wallet: only the most recent 1,500 trades were read)" : ""}. Biggest destinations: ${w.topDestinations.map((d) => `<a href="https://solscan.io/token/${esc(d.token)}" target="_blank" rel="noopener">${esc(d.symbol || d.token.slice(0, 6))}</a> ${fmtUsd(d.usd)}`).join(", ") || "none"}.</p>`;
+    </div><p>Both read at 24 hours after each sale; the crowd is ${day24 ? dayLabel(day24.day) : dayLabel(DAY.day)}. ${w.exits} exits worth ${fmtUsd(w.exitUsd)} in the last 7 days${w.recentExits ? ` (${w.recentExits} more from the last 24 hours wait for their window to close)` : ""}${w.truncated ? " (very active wallet: only the most recent 1,500 trades were read)" : ""}. Biggest destinations: ${w.topDestinations.map((d) => `<a href="https://solscan.io/token/${esc(d.token)}" target="_blank" rel="noopener">${esc(d.symbol || d.token.slice(0, 6))}</a> ${fmtUsd(d.usd)}`).join(", ") || "none"}.</p>`;
   } catch (err) {
     out.innerHTML = `<p class="err">${esc(err.message)}</p>`;
   }

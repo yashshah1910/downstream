@@ -230,8 +230,11 @@ export function writeSnapshot(snap: DaySnapshot, fng?: [string, number, string][
     verified: snap.verification ? [snap.verification.ok, snap.verification.checked] : null,
   };
   idx.days = [...idx.days.filter((d: any) => d.day !== snap.day), row].sort((a: any, b: any) => a.day.localeCompare(b.day));
-  // The front page opens on the latest well-covered day; until one exists, on the best-covered day so far.
-  idx.latest = idx.days.filter((d: any) => d.wallets >= LATEST_MIN_WALLETS).at(-1)?.day
+  // The front page opens on the latest well-covered day read at 24 hours; failing that, the latest
+  // well-covered day; failing that, the best-covered day so far.
+  // A day read at 24 hours is preferred: a provisional day read at one hour is not the index's headline.
+  idx.latest = idx.days.filter((d: any) => d.wallets >= LATEST_MIN_WALLETS && (d.horizonHours ?? 24) === 24).at(-1)?.day
+    ?? idx.days.filter((d: any) => d.wallets >= LATEST_MIN_WALLETS).at(-1)?.day
     ?? [...idx.days].sort((a: any, b: any) => b.wallets - a.wallets)[0]?.day ?? snap.day;
   if (fng?.length) idx.fearGreed = fng;
   idx.generatedAt = new Date().toISOString();

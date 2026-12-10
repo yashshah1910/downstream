@@ -23,7 +23,7 @@ Following every seller would cost too many API calls, so a stratified sample is 
 | $2.5k – $25k | 100% |
 | over $25k | 100% |
 
-Selection is deterministic: a wallet is in the sample when `sha256(wallet | day)` mapped to [0, 1) is below *p*. Because *p* only rises with size, a wallet sampled early in the day stays sampled if its exits grow. Every followed wallet carries the weight **1/p** (a Horvitz–Thompson estimator), so the published dollar figures estimate what *all* tape sellers did, not just the sample.
+Selection is deterministic: a wallet is in the sample when `sha256(wallet | day)` mapped to [0, 1) is below *p*. Because *p* only rises with size, a wallet sampled early in the day stays sampled if its exits grow. Weights start from **1/p** and are then post-stratified (below), so the published dollar figures estimate what *all* non-bot tape sellers did, not just the sample.
 
 Some sampled sellers are not followed yet (the follow-up runs after the day ends, under a rate limit). Rather than letting them drop out of the totals, weights are post-stratified: in each stratum, every examined wallet (a followed person or a followed bot) stands for *N ÷ examined* sellers, where *N* is the exact number of that stratum's sellers on the tape (tape bots aside). Weights so add up to the known tape counts, the unfollowed sellers of a stratum are assumed to be bots at the rate seen among those examined, and sampling noise in how many wallets landed in the sample drops out. The coverage table shows sampled and followed counts per stratum, and **the headline states a dollar total only once 90% of sampled sellers are followed**; before that it states the retention rate alone.
 
@@ -78,7 +78,7 @@ Only exits of **long-tail** tokens made during day D count. With *w* = 1/p:
 ## 6. What is excluded, and the known limits
 
 - **Native SOL transfers** (for example a deposit to an exchange) are not visible to the trade endpoints. So unspent money is "not redeployed onchain", never "cashed out".
-- **Trades under $25**, and trades CoinGecko flags as anomalous (`is_anomalous`), are excluded.
+- **Trades under $25** are left off the tape (they don't make anyone a seller) and out of the bot count. A followed wallet's history is used in full, small trades included, since they are part of where its money went. Trades CoinGecko flags as anomalous (`is_anomalous`) are excluded everywhere.
 - **Automated wallets** are excluded (see §2) and reported separately.
 - **The tape only sees the monitored pools.** Sellers of tokens outside the top ~160 pools are not in the frame. Their *destinations*, though, are fully observed, because the wallet follow-up covers every pool.
 - **Hops through pools CoinGecko does not index.** A swap A → B whose B → SOL leg ran through an unindexed pool in the same transaction looks like a purchase of B. Onchain verification catches these: in the first 10 Dec sample, 2 of 50 sampled edges were of this kind (and one was a swap into the CASH stablecoin, since reclassified as money). So roughly 4–6% of edges may be routing artefacts.
