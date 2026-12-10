@@ -27,6 +27,16 @@ const sym = (a) => {
   if (!s) return `${a.slice(0, 4)}…${a.slice(-4)}`;
   return DUP_SYMBOLS.has(s.toLowerCase()) ? `${s} (${a.slice(0, 4)}…)` : s;
 };
+/** Where the day's tape came from, from the snapshot itself. */
+const sourceNote = () => {
+  const src = DAY.source, d0 = DAY.dayStart;
+  if (!DAY.backfill || !src) return "";
+  const at = new Date(src.liveFrom * 1000).toISOString();
+  const when = `${dayLabel(at.slice(0, 10))} at ${at.slice(11, 16)} UTC`;
+  return src.liveFrom >= d0 + 86400
+    ? ` This day was backfilled after the fact from the ${src.pools} pools that traded it among those monitored when live collection began (${when}); pools that died before then are missing.`
+    : ` Live collection began ${when}; earlier trades were backfilled from the ${src.pools} pools still monitored then, so short-lived pools are under-counted.`;
+};
 const showDollars = () => (DAY.sampling?.followRate ?? 0) >= 0.9;
 /** The headline horizon in words: "within 24 hours" on a final day, shorter on a provisional one. */
 const horizon = () => {
@@ -57,7 +67,7 @@ async function init() {
   for (const d of [...IDX.days].reverse()) {
     const o = document.createElement("option");
     o.value = d.day;
-    o.textContent = `${dayLabel(d.day)}${d.final ? "" : " (provisional)"}`;
+    o.textContent = `${dayLabel(d.day)}${d.inProgress ? " (day in progress)" : d.final ? "" : " (provisional)"}`;
     sel.append(o);
   }
   sel.value = params.get("day") && IDX.days.some((d) => d.day === params.get("day")) ? params.get("day") : IDX.latest;
@@ -107,7 +117,7 @@ function renderLede() {
   $("#lede-meta").textContent =
     `Bots and market makers, ${pct(t.exitUsd ? t.botExitUsd / t.exitUsd : 0)} of exit dollars on the tape, are set aside. ` +
     `${examined.toLocaleString()}${smp?.sampled ? ` of ${smp.sampled.toLocaleString()}` : ""} sampled sellers examined (${(smp?.followed ?? c.wallets).toLocaleString()} people followed, ${(smp?.bots ?? 0).toLocaleString()} found to be bots).` +
-    (DAY.backfill ? " Live trade collection began partway through this day; earlier trades come from pools still active then, so short-lived pools are under-counted." : "") +
+    sourceNote() +
     (showDollars() ? "" : " Dollar figures are estimates until 90% are followed.") +
     (DAY.final ? "" : ` Provisional: measured over exits followed for at least ${(r.horizonHours ?? 24) === 1 ? "an hour" : `${r.horizonHours ?? 24} hours`} (${pct(r.horizonCoverage ?? 0)} of exit dollars), trades seen to ${seenTo ?? "now"} UTC. The 24-hour figure comes when the window closes.`);
   const v = DAY.verification;
@@ -243,7 +253,8 @@ function renderLag() {
 
 function renderHistory() {
   const el = $("#history"); el.innerHTML = "";
-  const data = IDX.days.filter((d) => d.wallets >= 20);
+  // A day still in progress has a growing tape: it joins the series once it has ended.
+  const data = IDX.days.filter((d) => d.wallets >= 20 && !d.inProgress);
   if (data.length < 2) { el.innerHTML = `<p class="note">The series starts on ${dayLabel(IDX.days[0]?.day ?? DAY.day)}; a second day appears once its follow-up has run.</p>`; return; }
   const W = Math.max(320, el.clientWidth), H = 220, m = { t: 12, r: 16, b: 28, l: 44 };
   const svg = d3.select(el).append("svg").attr("class", "chart").attr("viewBox", `0 0 ${W} ${H}`);
@@ -296,8 +307,10 @@ function renderMatrix() {
   const lp = DAY.launchpads;
   if (!lp.rows.length) { $("#matrix").innerHTML = ""; return; }
   const color = d3.scaleSequential([0, 0.8], d3.interpolateRgb(css("--paper-2"), css("--river")));
-  const head = `<tr><th></th>${lp.cols.map((c) => `<th class="col">${esc(c)}</th>`).join("")}<th class="col">Exits</th></tr>`;
+  const head = `<tr><th></th>${lp.cols.map((c) => `<th class="col">${esc(c === "In transit" ? "Parked in quote asset" : c)}</th>`).join("")}<th class="col">Exits</th></tr>`;
+  // A row needs three different wallets, like every other table; smaller launchpads still count in the river.
   const body = lp.rows.map((r, i) => {
+    if (lp.wallets && lp.wallets[i] < 3) return "";
     const tot = lp.exitUsd[i] || 1;
     return `<tr><th>${esc(r)}</th>${lp.usd[i].map((v, j) => {
       const s = v / tot;
@@ -375,7 +388,7 @@ function renderMethod() {
     <tr><td>Retention with a 1-hour window</td><td>${pend("1h", s.window1h)}</td></tr>
     <tr><td>Retention with a 6-hour window</td><td>${pend("6h", s.window6h)}</td></tr>
     <tr><td>Retention with a 24-hour window${(DAY.rates.horizonHours ?? 24) === 24 ? " (headline)" : ` (${pct(DAY.rates.byLag.find((l) => l.within === "24h")?.coverage ?? 0)} of exit dollars followed that long so far)`}</td><td>${pend("24h", s.window24h)}</td></tr>
-    <tr><td>Retention matching sales to buys newest-first (LIFO) instead of oldest-first</td><td>${s.lifoRetention != null ? pct(s.lifoRetention) + (DAY.final ? "" : " (not yet meaningful: the next day's trades are not in)") : "–"}</td></tr>
+    <tr><td>Retention matching sales to buys newest-first (LIFO) instead of oldest-first</td><td>${s.lifoRetention != null ? pct(s.lifoRetention) + (DAY.final ? "" : ` (same exits, same ${DAY.rates.horizonHours ?? 24}-hour horizon)`) : "–"}</td></tr>
     ${(s.botCutoffs ?? []).map((b) => `<tr><td>Retention counting wallets trading ${b.perDay}+ times a day as bots${b.headline ? " (headline)" : ""}</td><td>${pct(b.retention)} (${b.wallets} wallets)</td></tr>`).join("")}
     <tr><td>95% bootstrap interval over wallets, resampled within each sampling group</td><td>${DAY.rates.retentionCI ? `${pct(DAY.rates.retentionCI[0])}–${pct(DAY.rates.retentionCI[1])}` : "–"}</td></tr></table>
     <p class="note">FIFO and pro-rata matching give the same totals by construction; they differ only in which sold token gets credit. Top flows under each:</p>

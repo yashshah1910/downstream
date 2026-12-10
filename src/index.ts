@@ -77,7 +77,7 @@ export interface DayIndex {
   feeders: Feeder[];
   pairs: Pair[];
   /** rebuyUsd: per row, money that went back into the very token sold (inside its own launchpad's column). */
-  launchpads: { rows: string[]; cols: string[]; usd: number[][]; exitUsd: number[]; rebuyUsd: number[] };
+  launchpads: { rows: string[]; cols: string[]; usd: number[][]; exitUsd: number[]; wallets: number[]; rebuyUsd: number[] };
   stocks: { share: number; usd: number; top: Ranked[] };
   winnersLosers: GroupRates[];
   /** The same rates for casual, active and very active sellers. */
@@ -297,6 +297,7 @@ export function computeDayIndex(wallets: WalletInput[], opts: IndexOptions): Day
 
   // Launchpad switching: where the exited token traded (its launchpad) x where the money went.
   const rowsSet = new Map<string, number>();
+  const rowWallets = new Map<string, Set<string>>();
   const COLS_TAIL = ["Majors", "Tokenized stocks", "LSTs", "In transit", "Not redeployed"];
   const colSet = new Map<string, number>();
   const cells = new Map<string, number>();
@@ -304,6 +305,7 @@ export function computeDayIndex(wallets: WalletInput[], opts: IndexOptions): Day
   for (const x of vx) {
     const row = launchpadOf(x.lot.dex, x.lot.token);
     rowsSet.set(row, (rowsSet.get(row) ?? 0) + x.w * x.lot.usd);
+    rowWallets.set(row, (rowWallets.get(row) ?? new Set<string>()).add(x.wallet));
     let used = 0;
     for (const e of x.edges) {
       const c = cls(e);
@@ -321,7 +323,7 @@ export function computeDayIndex(wallets: WalletInput[], opts: IndexOptions): Day
   const rows = [...rowsSet].sort((a, b) => b[1] - a[1]).map(([r]) => r).slice(0, 8);
   const cols = [...[...colSet].sort((a, b) => b[1] - a[1]).map(([c]) => c).slice(0, 7), ...COLS_TAIL];
   const launchpads = {
-    rows, cols, exitUsd: rows.map((r) => rowsSet.get(r) ?? 0), rebuyUsd: rows.map((r) => rebuy.get(r) ?? 0),
+    rows, cols, exitUsd: rows.map((r) => rowsSet.get(r) ?? 0), wallets: rows.map((r) => rowWallets.get(r)?.size ?? 0), rebuyUsd: rows.map((r) => rebuy.get(r) ?? 0),
     usd: rows.map((r) => cols.map((c) => cells.get(`${r}|${c}`) ?? 0)),
   };
 
