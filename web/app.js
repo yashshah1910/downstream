@@ -1,10 +1,10 @@
 // Downstream dashboard. Reads the JSON snapshots written by `npm run build` (web/data).
 const $ = (s) => document.querySelector(s);
 const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
-const CLASS_COLOR = { longtail: "--river", same: "--shallows", major: "--majors", stock: "--stocks", lst: "--lst", none: "--bank" };
+const CLASS_COLOR = { longtail: "--river", same: "--shallows", major: "--majors", stock: "--stocks", lst: "--lst", transit: "--transit", none: "--bank" };
 const CLASS_LABEL = {
   longtail: "Other long-tail tokens", same: "Same token again", major: "Majors (JUP, BONK, WBTC…)",
-  stock: "Tokenized stocks & gold", lst: "Liquid staking (JitoSOL…)", none: "Not redeployed onchain",
+  stock: "Tokenized stocks & gold", lst: "Liquid staking (JitoSOL…)", transit: "In transit (still in a pool's quote asset)", none: "Not redeployed onchain",
 };
 
 const fmtUsd = (v) => {
@@ -104,10 +104,11 @@ function renderLede() {
   const t = DAY.tape, smp = DAY.sampling;
   const examined = (smp?.followed ?? c.wallets) + (smp?.bots ?? 0);
   $("#lede-sub").textContent =
-    `Retention${ci}. ${pct(r.redeployed)} went into any token, including ${pct(r.byClass.major)} into majors and ${pct(r.byClass.stock, 1)} into tokenized stocks; ${pct(r.notRedeployed)} was not redeployed onchain ${within}. Median reload: ${mins(DAY.reload.medianMinutes)}.`;
+    `Retention${ci}. ${pct(r.redeployed)} went into any token, including ${pct(r.byClass.major)} into majors and ${pct(r.byClass.stock, 1)} into tokenized stocks; ${r.inTransit > 0.005 ? `${pct(r.inTransit)} was still in transit through a pool's quote asset and ` : ""}${pct(r.notRedeployed)} was not redeployed onchain ${within}. Median reload: ${mins(DAY.reload.medianMinutes)}.`;
   $("#lede-meta").textContent =
     `Bots and market makers, ${pct(t.exitUsd ? t.botExitUsd / t.exitUsd : 0)} of exit dollars on the tape, are set aside. ` +
-    `${examined.toLocaleString()}${smp?.sampled ? ` of ${smp.sampled.toLocaleString()}` : ""} sampled sellers followed.` +
+    `${examined.toLocaleString()}${smp?.sampled ? ` of ${smp.sampled.toLocaleString()}` : ""} sampled sellers examined (${(smp?.followed ?? c.wallets).toLocaleString()} people followed, ${(smp?.bots ?? 0).toLocaleString()} found to be bots).` +
+    (DAY.backfill ? " Live trade collection began partway through this day; earlier trades come from pools still active then, so short-lived pools are under-counted." : "") +
     (showDollars() ? "" : " Dollar figures are estimates until 90% are followed.") +
     (DAY.final ? "" : ` Provisional: measured over exits followed for at least ${(r.horizonHours ?? 24) === 1 ? "an hour" : `${r.horizonHours ?? 24} hours`} (${pct(r.horizonCoverage ?? 0)} of exit dollars), trades seen to ${seenTo ?? "now"} UTC. The 24-hour figure comes when the window closes.`);
   const v = DAY.verification;
@@ -116,11 +117,12 @@ function renderLede() {
     : "";
 }
 
-const FIXED_COLS = { "Majors": "major", "Tokenized stocks": "stock", "LSTs": "lst", "Not redeployed": "none" };
+const FIXED_COLS = { "Majors": "major", "Tokenized stocks": "stock", "LSTs": "lst", "In transit": "transit", "Not redeployed": "none" };
 
 /** The launchpad matrix, with launchpads under 4% of exits merged so every node in the river is legible. */
 function riverData() {
-  const lp = DAY.launchpads, total = DAY.coverage.exitUsdWeighted || 1;
+  // The matrix is read at the headline horizon, so its own row totals are the base.
+  const lp = DAY.launchpads, total = lp.exitUsd.reduce((a, v) => a + v, 0) || 1;
   const rowKeep = lp.rows.map((r, i) => lp.exitUsd[i] / total >= 0.04);
   const colTot = lp.cols.map((_, j) => lp.usd.reduce((a, row) => a + row[j], 0));
   // Fixed destinations under 1% would only stack unreadable labels; the matrix below still shows them.
@@ -227,9 +229,12 @@ function renderLag() {
   svg.append("g").attr("class", "axis").attr("transform", `translate(0,${H - m.b})`).call(d3.axisBottom(x).tickFormat((d) => `within ${d}`));
   svg.append("g").attr("class", "axis").attr("transform", `translate(${m.l},0)`).call(d3.axisLeft(y).ticks(4).tickFormat(d3.format(".0%"))).select(".domain").remove();
   const bw = x.bandwidth() / 2;
-  svg.selectAll("rect.any").data(data).join("rect").attr("x", (d) => x(d.within)).attr("width", bw - 2).attr("y", (d) => y(d.redeployed)).attr("height", (d) => y(0) - y(d.redeployed)).attr("fill", css("--bank"));
-  svg.selectAll("rect.ret").data(data).join("rect").attr("x", (d) => x(d.within) + bw).attr("width", bw - 2).attr("y", (d) => y(d.retention)).attr("height", (d) => y(0) - y(d.retention)).attr("fill", css("--river"));
-  $("#reload-note").innerHTML = `<span class="chip" style="background:var(--bank)"></span>Into any token <span class="chip" style="background:var(--river);margin-left:12px"></span>Back into long-tail tokens. Each bar is measured over the exits followed for at least that long${DAY.final ? "" : ` (${DAY.rates.byLag.map((l) => `${l.within}: ${pct(l.coverage ?? 1)} of exit dollars`).join(", ")})`}. Median reload: ${mins(DAY.reload.medianMinutes)} per exit, ${mins(DAY.reload.medianMinutesUsd)} per dollar.`;
+  const seen = data.filter((d) => (d.coverage ?? 1) > 0);
+  svg.selectAll("text.pending").data(data.filter((d) => (d.coverage ?? 1) === 0)).join("text").attr("class", "note")
+    .attr("x", (d) => x(d.within) + x.bandwidth() / 2).attr("y", y(0) - 8).attr("text-anchor", "middle").attr("fill", css("--muted")).text("pending");
+  svg.selectAll("rect.any").data(seen).join("rect").attr("x", (d) => x(d.within)).attr("width", bw - 2).attr("y", (d) => y(d.redeployed)).attr("height", (d) => y(0) - y(d.redeployed)).attr("fill", css("--bank"));
+  svg.selectAll("rect.ret").data(seen).join("rect").attr("x", (d) => x(d.within) + bw).attr("width", bw - 2).attr("y", (d) => y(d.retention)).attr("height", (d) => y(0) - y(d.retention)).attr("fill", css("--river"));
+  $("#reload-note").innerHTML = `<span class="chip" style="background:var(--bank)"></span>Into any token <span class="chip" style="background:var(--river);margin-left:12px"></span>Back into long-tail tokens. Each bar is measured over the exits followed for at least that long${DAY.final ? "" : ` (${DAY.rates.byLag.map((l) => `${l.within}: ${l.coverage ? `${pct(l.coverage)} of exit dollars` : "none yet"}`).join(", ")})`}. Median reload: ${mins(DAY.reload.medianMinutes)} per exit, ${mins(DAY.reload.medianMinutesUsd)} per dollar.`;
 }
 
 function renderHistory() {
@@ -330,8 +335,8 @@ function renderMethod() {
     <tr><td>Automated wallets set aside (bots, market makers; tape rule plus those found in the follow-up, estimated)</td><td>${t.bots.toLocaleString()} · ${fmtUsd(t.botExitUsd)}</td></tr>
     <tr><td>Non-bot sellers' exits on the tape</td><td>${fmtUsd(Math.max(0, t.exitUsd - t.botExitUsd))}</td></tr>
     <tr><td>The same sellers' exits across every pool, weighted (what the index measures)</td><td>${fmtUsd(c.exitUsdWeighted)}. Larger than the tape figure: the follow-up sees every pool, not only the monitored ones, and counts each sale (gross).</td></tr>
-    <tr><td>Sampled sellers followed through their full trade history</td><td>${(DAY.sampling?.followed ?? c.wallets).toLocaleString()}${DAY.sampling?.sampled ? ` of ${DAY.sampling.sampled.toLocaleString()} (${pct(DAY.sampling.followRate)}); ${c.wallets.toLocaleString()} with a long-tail exit that day` : ""}</td></tr>
-    <tr><td>Sellers they stand for (weights 1/p, scaled for sampled sellers not followed yet)</td><td>${Math.round(c.walletsWeighted).toLocaleString()}</td></tr>
+    <tr><td>Sampled sellers examined through their full trade history</td><td>${DAY.sampling?.sampled ? `${(DAY.sampling.followed + DAY.sampling.bots).toLocaleString()} of ${DAY.sampling.sampled.toLocaleString()} (${pct(DAY.sampling.followRate)}): ${DAY.sampling.followed.toLocaleString()} people, ${DAY.sampling.bots.toLocaleString()} bots; ${c.wallets.toLocaleString()} people with a long-tail exit that day` : c.wallets.toLocaleString()}</td></tr>
+    <tr><td>Non-bot sellers on the tape they stand for (post-stratified by seller size)</td><td>${Math.round(c.walletsWeighted).toLocaleString()}</td></tr>
     <tr><td>Exits followed / long-tail tokens sold</td><td>${c.exits.toLocaleString()} / ${c.sourceTokens.toLocaleString()}</td></tr>
     <tr><td>Exit dollars with a complete 24-hour window</td><td>${pct(c.windowComplete)}</td></tr>
     <tr><td>Sampling rate by seller size</td><td>${DAY.sampling.strata.map((s) => `${esc(s.name)} ${pct(s.p)}${s.sampled != null ? ` (${s.followed + (s.bots ?? 0)}/${s.sampled} followed${s.bots ? `, ${s.bots} bots` : ""})` : ""}`).join(", ")}</td></tr></table>`;
@@ -340,12 +345,13 @@ function renderMethod() {
     <p>${v.ok} of ${v.checked} sell and buy trade pairs, sampled in proportion to their dollars (so the share confirmed is a dollar-weighted rate), were confirmed with <code>getTransaction</code> on a ${esc(v.rpc)}: the trader signed both transactions, the sold token left and the bought token arrived, in the amounts CoinGecko reported (within 2%). This confirms the trades; that the sale's proceeds paid for the buy is the method's assumption.</p>
     ${v.failures.length ? `<table class="kv">${v.failures.map((f) => `<tr><td>${txLink(f.sellTx, "sell")} · ${txLink(f.buyTx, "buy")}</td><td>${esc(f.detail)}</td></tr>`).join("")}</table>` : ""}` : "";
   const s = DAY.sensitivity;
+  const pend = (w, v) => ((DAY.rates.byLag.find((l) => l.within === w)?.coverage ?? 1) > 0 ? pct(v) : "pending");
   $("#sensitivity").innerHTML = ver + `<h3>Does the answer depend on the method?</h3><table class="kv">
-    <tr><td>Retention with a 1-hour window</td><td>${pct(s.window1h)}</td></tr>
-    <tr><td>Retention with a 6-hour window</td><td>${pct(s.window6h)}</td></tr>
-    <tr><td>Retention with a 24-hour window${(DAY.rates.horizonHours ?? 24) === 24 ? " (headline)" : ` (${pct(DAY.rates.byLag.find((l) => l.within === "24h")?.coverage ?? 0)} of exit dollars followed that long so far)`}</td><td>${pct(s.window24h)}</td></tr>
+    <tr><td>Retention with a 1-hour window</td><td>${pend("1h", s.window1h)}</td></tr>
+    <tr><td>Retention with a 6-hour window</td><td>${pend("6h", s.window6h)}</td></tr>
+    <tr><td>Retention with a 24-hour window${(DAY.rates.horizonHours ?? 24) === 24 ? " (headline)" : ` (${pct(DAY.rates.byLag.find((l) => l.within === "24h")?.coverage ?? 0)} of exit dollars followed that long so far)`}</td><td>${pend("24h", s.window24h)}</td></tr>
     <tr><td>Retention matching sales to buys newest-first (LIFO) instead of oldest-first</td><td>${s.lifoRetention != null ? pct(s.lifoRetention) + (DAY.final ? "" : " (not yet meaningful: the next day's trades are not in)") : "–"}</td></tr>
-    ${(s.botCutoffs ?? []).map((b) => `<tr><td>Retention counting wallets with ${b.maxTrades}+ trades in 48 hours as bots${b.headline ? " (headline)" : ""}</td><td>${pct(b.retention)} (${b.wallets} wallets)</td></tr>`).join("")}
+    ${(s.botCutoffs ?? []).map((b) => `<tr><td>Retention counting wallets trading ${b.perDay}+ times a day as bots${b.headline ? " (headline)" : ""}</td><td>${pct(b.retention)} (${b.wallets} wallets)</td></tr>`).join("")}
     <tr><td>95% bootstrap interval over wallets, resampled within each sampling group</td><td>${DAY.rates.retentionCI ? `${pct(DAY.rates.retentionCI[0])}–${pct(DAY.rates.retentionCI[1])}` : "–"}</td></tr></table>
     <p class="note">FIFO and pro-rata matching give the same totals by construction; they differ only in which sold token gets credit. Top flows under each:</p>
     <table class="kv">${s.prorataTopPairs.slice(0, 5).map((p) => `<tr><td>${esc(sym(p.src))} → ${esc(sym(p.dst))}</td><td>${fmtUsd(p.fifoUsd)} FIFO · ${fmtUsd(p.prorataUsd)} pro-rata</td></tr>`).join("")}</table>`;

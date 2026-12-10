@@ -58,6 +58,7 @@ export function writeNote(s: DaySnapshot, prev?: { retention: number; horizonHou
     ? `- Matching sales to buys oldest-first or newest-first gives the same ${pct(range[0])}.`
     : `- Matching sales to buys oldest-first or newest-first gives ${pct(range[0])}–${pct(range[1])}.`);
   lines.push(`- Into any token: ${pct(r.redeployed)}. Majors ${pct(r.byClass.major)}, tokenized stocks and gold ${pct(r.byClass.stock, 1)}, liquid staking ${pct(r.byClass.lst, 1)}.`);
+  if ((r.inTransit ?? 0) > 0.005) lines.push(`- Still in transit through a pool's quote asset (WBTC, a stock) ${within.toLowerCase()}: ${pct(r.inTransit)}.`);
   lines.push(`- Not redeployed onchain ${within.toLowerCase()}: ${pct(r.notRedeployed)}.`);
   lines.push(`- Median time from a sale to the next long-tail buy: ${mins(s.reload.medianMinutes)}. Within one hour, ${pct(r.byLag.find((l) => l.within === "1h")?.retention ?? 0)} was already back.`);
   if (m) lines.push(`- Strongest magnet: **${sym(m.token)}**, ${usd(m.usd)} from ${m.wallets} followed wallets who had sold ${m.sources} different tokens.`);
