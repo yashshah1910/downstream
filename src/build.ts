@@ -222,7 +222,10 @@ export function writeSnapshot(snap: DaySnapshot, fng?: [string, number, string][
     retentionCI: snap.rates.retentionCI, byClass: snap.rates.byClass, reloadMin: snap.reload.medianMinutes,
     wallets: snap.coverage.wallets, exitUsd: snap.coverage.exitUsdWeighted, stocksShare: snap.stocks.share, backfill: snap.backfill,
     followRate: snap.sampling.followRate, retentionRange: snap.sensitivity.retentionRange,
-    horizonHours: snap.rates.horizonHours, botRange: snap.sensitivity.botCutoffs.length
+    horizonHours: snap.rates.horizonHours,
+    // Retention within an hour is observed on every day, provisional or not: the like-for-like series.
+    ret1h: snap.rates.byLag.find((l) => l.within === "1h")?.retention ?? null,
+    botRange: snap.sensitivity.botCutoffs.length
       ? [Math.min(...snap.sensitivity.botCutoffs.map((b) => b.retention)), Math.max(...snap.sensitivity.botCutoffs.map((b) => b.retention))] : null,
     verified: snap.verification ? [snap.verification.ok, snap.verification.checked] : null,
   };

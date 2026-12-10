@@ -104,7 +104,7 @@ function renderLede() {
   const t = DAY.tape, smp = DAY.sampling;
   const examined = (smp?.followed ?? c.wallets) + (smp?.bots ?? 0);
   $("#lede-sub").textContent =
-    `Retention${ci}. ${pct(r.redeployed)} went into any token, including ${pct(r.byClass.major)} into majors and ${pct(r.byClass.stock, 1)} into tokenized stocks; ${r.inTransit > 0.005 ? `${pct(r.inTransit)} was still in transit through a pool's quote asset and ` : ""}${pct(r.notRedeployed)} was not redeployed onchain ${within}. Median reload: ${mins(DAY.reload.medianMinutes)}.`;
+    `Retention${ci}. ${pct(r.redeployed)} went into any token, including ${pct(r.byClass.major)} into majors and ${pct(r.byClass.stock, 1)} into tokenized stocks; ${r.inTransit > 0.005 ? `${pct(r.inTransit)} was still in transit through a pool's quote asset and ` : ""}${pct(r.notRedeployed)} was not redeployed onchain ${within}. Median reload: ${mins(DAY.reload.medianMinutes)}${(r.horizonHours ?? 24) < 24 ? ` (among reloads ${within})` : ""}.`;
   $("#lede-meta").textContent =
     `Bots and market makers, ${pct(t.exitUsd ? t.botExitUsd / t.exitUsd : 0)} of exit dollars on the tape, are set aside. ` +
     `${examined.toLocaleString()}${smp?.sampled ? ` of ${smp.sampled.toLocaleString()}` : ""} sampled sellers examined (${(smp?.followed ?? c.wallets).toLocaleString()} people followed, ${(smp?.bots ?? 0).toLocaleString()} found to be bots).` +
@@ -191,7 +191,7 @@ function findings() {
   const r = DAY.rates, m = DAY.magnets[0];
   if (DAY.reload.medianMinutes != null) {
     const fast = r.byLag.find((l) => l.within === "1h");
-    out.push(`Exit money moves fast: ${pct(fast.retention)} of it was back in long-tail tokens (rebuys of the same token included) within an hour of the sale, and the typical seller who reloaded into another token did so after ${mins(DAY.reload.medianMinutes)}.`);
+    out.push(`Exit money moves fast: ${pct(fast.retention)} of it was back in long-tail tokens (rebuys of the same token included) within an hour of the sale, and the typical seller who reloaded into another token did so after ${mins(DAY.reload.medianMinutes)}${(r.horizonHours ?? 24) < 24 ? ` (counting reloads ${horizon()} only, so far)` : ""}.`);
   }
   if (m) out.push(`${sym(m.token)} was the strongest magnet, pulling ${fmtUsd(m.usd)} of other tokens' exit money from ${m.wallets} followed wallets who had sold ${m.sources} different tokens.`);
   const [win, loss] = DAY.winnersLosers;
@@ -248,16 +248,27 @@ function renderHistory() {
   svg.append("g").attr("class", "grid").attr("transform", `translate(${m.l},0)`).call(d3.axisLeft(y).ticks(4).tickSize(-(W - m.l - m.r)).tickFormat("")).select(".domain").remove();
   svg.append("g").attr("class", "axis").attr("transform", `translate(0,${H - m.b})`).call(d3.axisBottom(x).tickFormat(dayLabel));
   svg.append("g").attr("class", "axis").attr("transform", `translate(${m.l},0)`).call(d3.axisLeft(y).ticks(4).tickFormat(d3.format(".0%"))).select(".domain").remove();
-  const ci = data.filter((d) => d.retentionCI);
+  // The 24-hour series only joins days read at 24 hours; a provisional day read earlier would fake a drop.
+  const full = data.filter((d) => (d.horizonHours ?? 24) === 24);
+  const ci = full.filter((d) => d.retentionCI);
   svg.append("path").datum(ci).attr("fill", css("--river")).attr("opacity", 0.15)
     .attr("d", d3.area().x((d) => x(d.day)).y0((d) => y(d.retentionCI[0])).y1((d) => y(d.retentionCI[1])));
-  svg.append("path").datum(data).attr("fill", "none").attr("stroke", css("--river")).attr("stroke-width", 2.5).attr("d", d3.line().x((d) => x(d.day)).y((d) => y(d.retention)));
+  svg.append("path").datum(full).attr("fill", "none").attr("stroke", css("--river")).attr("stroke-width", 2.5).attr("d", d3.line().x((d) => x(d.day)).y((d) => y(d.retention)));
+  const hour = data.filter((d) => d.ret1h != null);
+  svg.append("path").datum(hour).attr("fill", "none").attr("stroke", css("--shallows")).attr("stroke-width", 1.5).attr("d", d3.line().x((d) => x(d.day)).y((d) => y(d.ret1h)));
+  const tag = (d, v, text, color) => {
+    const right = x(d.day) > W / 2;
+    svg.append("text").attr("x", x(d.day) + (right ? -10 : 10)).attr("y", y(v) - 8).attr("text-anchor", right ? "end" : "start").attr("fill", color).attr("font-size", 12).text(text);
+  };
+  if (full.length) tag(full.at(-1), full.at(-1).retention, "within 24 hours", css("--river"));
+  if (hour.length) tag(hour.at(-1), hour.at(-1).ret1h, "within an hour", css("--shallows"));
+  svg.selectAll("circle.hour").data(hour).join("circle").attr("class", "hour").attr("cx", (d) => x(d.day)).attr("cy", (d) => y(d.ret1h)).attr("r", 3).attr("fill", css("--shallows"));
   const fng = (IDX.fearGreed ?? []).filter(([d]) => x(d) !== undefined);
   if (fng.length > 1) {
     svg.append("path").datum(fng).attr("fill", "none").attr("stroke", css("--stocks")).attr("stroke-width", 1.5).attr("stroke-dasharray", "4 3")
       .attr("d", d3.line().x((d) => x(d[0])).y((d) => y(d[1] / 100)));
   }
-  svg.selectAll("circle").data(data).join("circle").attr("cx", (d) => x(d.day)).attr("cy", (d) => y(d.retention)).attr("r", (d) => (d.day === DAY.day ? 6 : 4))
+  svg.selectAll("circle.day").data(full).join("circle").attr("class", "day").attr("cx", (d) => x(d.day)).attr("cy", (d) => y(d.retention)).attr("r", (d) => (d.day === DAY.day ? 6 : 4))
     .attr("fill", (d) => (d.final && !d.backfill ? css("--river") : css("--paper"))).attr("stroke", css("--river")).attr("stroke-width", 2)
     .style("cursor", "pointer").on("click", (_, d) => { $("#day").value = d.day; $("#day").dispatchEvent(new Event("change")); });
 }
