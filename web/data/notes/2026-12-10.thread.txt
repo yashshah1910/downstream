@@ -1,23 +1,23 @@
 Where did Solana's exit money go on 10 Dec 2026?
 
-Within 24h, 61% of what non-bot sellers took out of long-tail tokens was back in long-tail tokens. (provisional)
+Within an hour, 32% of what non-bot sellers took out of long-tail tokens was back in long-tail tokens. (provisional)
 
 We followed the wallets. 🧵
 
 ---
 
-How fast: the median seller who reloaded did it in 23 min.
+How fast: the median seller who reloaded did it in 20 min.
 
-Into majors: 1%. Into tokenized stocks: 0.5%. Not redeployed onchain: 38%.
-
----
-
-Strongest magnet: $TWO, pulling $97k of other tokens' exit money from 55 wallets that had sold 74 different tokens.
+Into majors: 0%. Into tokenized stocks: 0.0%. Not redeployed onchain: 68%.
 
 ---
 
-Winners vs losers (sellers who bought within the window): at a profit, 71% went back into the trenches; at a loss, 73%.
+Strongest magnet: $TWO, pulling $66k of other tokens' exit money from 38 wallets that had sold 40 different tokens.
 
 ---
 
-Built on @coingecko_api onchain trades: each flow links two Solana trades by the same wallet; 48/50 pairs, sampled by dollars, were confirmed onchain. Method and open data in the repo. @superteam
+Winners vs losers (sellers who bought within the window): at a profit, 66% went back into the trenches; at a loss, 65%.
+
+---
+
+Built on @coingecko_api onchain trades: each flow links two Solana trades by the same wallet; 49/50 pairs, sampled by dollars, were confirmed onchain. Method and open data in the repo. @superteam
