@@ -4,8 +4,8 @@
 import { config, hasProKey } from "./config.ts";
 import { getJson, RateLimiter } from "./http.ts";
 
-const PRO_BASE = "https://pro-api.coingecko.com/api/v3/onchain";
-const PRO_ROOT = "https://pro-api.coingecko.com/api/v3";
+const PRO_ROOT = config.cgBase;
+const PRO_BASE = `${PRO_ROOT}/onchain`;
 const GT_BASE = "https://api.geckoterminal.com/api/v2";
 
 export const proLimiter = new RateLimiter(config.cgRpm);
@@ -42,16 +42,16 @@ function onchain<T>(path: string, params: Record<string, string | number | boole
   const qs = new URLSearchParams();
   for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== "") qs.set(k, String(v));
   const q = qs.toString() ? `?${qs}` : "";
-  if (hasProKey()) return getJson<T>(`${PRO_BASE}${path}${q}`, proLimiter, { "x-cg-pro-api-key": config.cgKey });
+  if (hasProKey()) return getJson<T>(`${PRO_BASE}${path}${q}`, proLimiter, { [config.cgKeyHeader]: config.cgKey });
   return getJson<T>(`${GT_BASE}${path}${q}`, gtLimiter);
 }
 
 export function pro<T>(path: string, params: Record<string, string | number | boolean | undefined> = {}): Promise<T> {
-  if (!hasProKey()) throw new Error("This endpoint needs COINGECKO_API_KEY (Analyst plan) in .env");
+  if (!hasProKey()) throw new Error("This endpoint needs a paid CoinGecko key (Analyst plan): COINGECKO_API_KEY in .env, with COINGECKO_BASE_URL on the pro-api host");
   const qs = new URLSearchParams();
   for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== "") qs.set(k, String(v));
   const q = qs.toString() ? `?${qs}` : "";
-  return getJson<T>(`${PRO_ROOT}${path}${q}`, proLimiter, { "x-cg-pro-api-key": config.cgKey });
+  return getJson<T>(`${PRO_ROOT}${path}${q}`, proLimiter, { [config.cgKeyHeader]: config.cgKey });
 }
 
 export const NET = "solana";

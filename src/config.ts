@@ -26,8 +26,16 @@ function loadDotEnv(): Record<string, string> {
 const fileEnv = loadDotEnv();
 const get = (k: string): string => (process.env[k] ?? fileEnv[k] ?? "").trim();
 
+const cgBase = (get("COINGECKO_BASE_URL") || "https://pro-api.coingecko.com/api/v3").replace(/\/+$/, "");
+const cgIsPro = (() => { try { return new URL(cgBase).hostname.startsWith("pro-api."); } catch { return false; } })();
+
 export const config = {
   cgKey: get("COINGECKO_API_KEY"),
+  /** CoinGecko REST base, e.g. https://pro-api.coingecko.com/api/v3 (Pro/Analyst) or https://api.coingecko.com/api/v3 (Demo). */
+  cgBase,
+  /** A pro-api host means a paid key: send x-cg-pro-api-key. Anything else is a Demo key. */
+  cgIsPro,
+  cgKeyHeader: cgIsPro ? "x-cg-pro-api-key" : "x-cg-demo-api-key",
   rpcUrl: get("SOLANA_RPC_URL") || "https://api.mainnet-beta.solana.com",
   cgRpm: Number(get("CG_RPM") || 400),
   gtRpm: Number(get("GT_RPM") || 25),
@@ -42,4 +50,5 @@ export const config = {
   universeSize: Number(get("UNIVERSE_SIZE") || 120),
 };
 
-export const hasProKey = (): boolean => config.cgKey.length > 0;
+/** The Analyst-plan endpoints (wallet trades, trades/range) need a paid key on the pro-api host. */
+export const hasProKey = (): boolean => config.cgKey.length > 0 && config.cgIsPro;
