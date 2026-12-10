@@ -1,6 +1,6 @@
 // Command line entry: collect | loop | follow | build | verify | status
 import { openDb } from "./db.ts";
-import { cycle } from "./collect.ts";
+import { backfillDay, cycle } from "./collect.ts";
 import { hasProKey } from "./config.ts";
 import { gtLimiter, proLimiter } from "./onchain.ts";
 import { sleep } from "./http.ts";
@@ -69,6 +69,11 @@ async function main() {
       const max = maxIdx >= 0 ? Number(args[maxIdx + 1]) : Infinity;
       const calls = await runFollow(db, [day], log, args.includes("--force"), max);
       log(`follow ${day}: ${calls} calls`);
+      break;
+    }
+    case "backfill": {
+      // npm run backfill -- 2026-12-08 2026-12-09
+      for (const day of process.argv.slice(3)) log(`backfill ${day}: ${await backfillDay(db, day, log)} trades`);
       break;
     }
     case "build": {

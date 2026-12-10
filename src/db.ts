@@ -49,6 +49,7 @@ export function openDb(path = config.dbPath): Db {
       last_seen    INTEGER,      -- last time a universe refresh listed it
       last_polled  INTEGER,
       last_trade_ts INTEGER,
+      range_to     INTEGER,      -- tape is complete for this pool up to here (range polling)
       due_at       INTEGER NOT NULL DEFAULT 0, -- next poll time (adaptive to the pool's trade rate)
       polls        INTEGER NOT NULL DEFAULT 0,
       saturated    INTEGER NOT NULL DEFAULT 0  -- polls where all 300 returned trades were new (gap risk)

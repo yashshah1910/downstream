@@ -24,7 +24,7 @@ export function upsertPoolsFromDoc(db: Db, doc: Doc<any>, ts = now()): number {
   const upTok = db.prepare(`
     INSERT INTO tokens (address, symbol, name, fdv_usd, updated_at) VALUES (?, ?, ?, ?, ?)
     ON CONFLICT(address) DO UPDATE SET symbol=excluded.symbol, name=excluded.name,
-      fdv_usd=COALESCE(excluded.fdv_usd, tokens.fdv_usd), updated_at=excluded.updated_at`);
+      fdv_usd=COALESCE(excluded.fdv_usd, tokens.fdv_usd)`);
   let n = 0;
   for (const p of doc.data) {
     const a = p.attributes;
@@ -69,9 +69,12 @@ export async function refreshUniverse(db: Db, log: (s: string) => void): Promise
 }
 
 export function insertTrades(db: Db, data: Resource<TradeAttrs>[], source: string, poolFallback = ""): number {
-  const ins = db.prepare(`INSERT OR IGNORE INTO trades
+  // A trade first seen in a wallet follow-up and later on the pool tape becomes a tape trade:
+  // the tape is the sampling frame, so membership in it must not depend on fetch order.
+  const ins = db.prepare(`INSERT INTO trades
     (id, source, pool, dex, ts, block, tx, wallet, kind, from_token, to_token, from_amt, to_amt, usd, anomalous)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET source='pool' WHERE excluded.source='pool' AND trades.source<>'pool'`);
   let inserted = 0;
   db.exec("BEGIN");
   try {
@@ -97,6 +100,34 @@ export function nextDelay(count: number, spanSec: number, inserted: number): num
   const base = Math.max(45, Math.min(10 * 60, spanSec * 0.6));
   return inserted >= count ? Math.max(45, base / 2) : base; // all new = we may have missed some; hurry up
 }
+
+/** Seconds between range polls of one pool. The range endpoint has no gaps, so this only sets freshness. */
+export const RANGE_EVERY = 15 * 60;
+const MAX_RANGE_PAGES = 150;
+
+/**
+ * Pro mode: fetch every trade (>= MIN_TRADE_USD) in the pool since the last poll with the trades/range
+ * endpoint, paging with the cursor. The tape is then complete for the pool from first sight onward.
+ */
+export async function pollPoolRange(db: Db, pool: { address: string; dex: string | null; range_to: number | null; first_seen: number },
+  limiter: RateLimiter, untilTs = now() - 90, fromTs?: number): Promise<number> {
+  const from = fromTs ?? Math.max(pool.range_to ?? pool.first_seen - 15 * 60, untilTs - 2 * 86400);
+  if (untilTs - from < 60) return 0;
+  let inserted = 0, pages = 0, cursor: string | undefined;
+  do {
+    await limiter.take();
+    const doc = await api.poolTradesRange(pool.address, isoMin(from), isoMin(untilTs), config.minTradeUsd, cursor);
+    const rows = doc.data.map((t) => ({ ...t, attributes: { ...t.attributes, pool_dex: t.attributes.pool_dex ?? pool.dex ?? undefined } }));
+    inserted += insertTrades(db, rows, "pool", pool.address);
+    cursor = doc.meta?.next_cursor ?? undefined;
+  } while (cursor && ++pages < MAX_RANGE_PAGES);
+  // If we hit the page cap, the window is incomplete; do not advance past what we have.
+  const ts = now();
+  if (!fromTs) db.prepare(`UPDATE pools SET last_polled=?, polls=polls+1, due_at=?, range_to=?, saturated=saturated+? WHERE address=?`)
+    .run(ts, ts + RANGE_EVERY, cursor ? from : untilTs, cursor ? 1 : 0, pool.address);
+  return inserted;
+}
+const isoMin = (ts: number) => new Date(ts * 1000).toISOString().slice(0, 16);
 
 export async function pollPool(db: Db, pool: { address: string; dex: string | null }): Promise<number> {
   const doc = await api.poolTrades(pool.address, config.minTradeUsd);
@@ -125,15 +156,14 @@ export async function cycle(db: Db, budgetSec: number, log: (s: string) => void)
   const cutoff = started - 2 * UNIVERSE_TTL; // drop pools that fell out of the listings
   const concurrency = 1; // keyless: bounded by gtLimiter; pro: bounded by tapeLimiter (budget, not speed)
   while (now() - started < budgetSec) {
-    const due = db.prepare(`SELECT address, dex, base_token, quote_token FROM pools
+    const due = db.prepare(`SELECT address, dex, base_token, quote_token, range_to, first_seen FROM pools
       WHERE last_seen >= ? AND due_at <= ? ORDER BY due_at ASC, vol24_usd DESC LIMIT ?`).all(cutoff, now(), concurrency * 4) as any[];
     const batch = due.filter((p) => isInteresting(p.base_token, p.quote_token)).slice(0, concurrency);
     // pools that are not interesting get pushed far out so they stop surfacing
     for (const p of due) if (!isInteresting(p.base_token, p.quote_token))
       db.prepare("UPDATE pools SET due_at=? WHERE address=?").run(now() + 86400, p.address);
     if (!batch.length) break;
-    if (hasProKey()) await tapeLimiter.take();
-    const results = await Promise.allSettled(batch.map((p) => pollPool(db, p).catch((e) => {
+    const results = await Promise.allSettled(batch.map((p) => (hasProKey() ? pollPoolRange(db, p, tapeLimiter) : pollPool(db, p)).catch((e) => {
       db.prepare("UPDATE pools SET due_at=? WHERE address=?").run(now() + 300, p.address); // back off this pool
       throw e;
     })));
@@ -144,4 +174,24 @@ export async function cycle(db: Db, budgetSec: number, log: (s: string) => void)
     }
   }
   return res;
+}
+
+/**
+ * Backfill one past UTC day for the pools in the current universe (Pro key). Note the cohort is today's
+ * pools, so tokens that died before today are missing: backfilled days are labelled as such.
+ */
+export async function backfillDay(db: Db, day: string, log: (s: string) => void): Promise<number> {
+  const d0 = Math.floor(Date.parse(`${day}T00:00:00Z`) / 1000);
+  const pools = (db.prepare(`SELECT address, dex, base_token, quote_token, range_to, first_seen, created_at FROM pools
+    WHERE last_seen >= ? AND (created_at IS NULL OR created_at < ?)`).all(now() - 2 * UNIVERSE_TTL, d0 + 86400) as any[])
+    .filter((p) => isInteresting(p.base_token, p.quote_token));
+  const limiter = new RateLimiter(config.followRpm);
+  let total = 0, i = 0;
+  for (const p of pools) {
+    try { total += await pollPoolRange(db, p, limiter, Math.min(d0 + 86400, now() - 90), d0); }
+    catch (e) { log(`backfill ${day} ${p.address.slice(0, 6)}: ${(e as Error).message.slice(0, 120)}`); }
+    if (++i % 20 === 0) log(`backfill ${day}: ${i}/${pools.length} pools, ${total} trades`);
+  }
+  db.prepare("INSERT INTO runs (kind, started, finished, calls, inserted, note) VALUES ('backfill', ?, ?, NULL, ?, ?)").run(now(), now(), total, day);
+  return total;
 }

@@ -9,6 +9,7 @@
     "collect": "node --no-warnings src/cli.ts collect",
     "collect:loop": "node --no-warnings src/cli.ts loop",
     "follow": "node --no-warnings src/cli.ts follow",
+    "backfill": "node --no-warnings src/cli.ts backfill",
     "build": "node --no-warnings src/cli.ts build",
     "verify": "node --no-warnings src/cli.ts verify",
     "start": "node --no-warnings src/server.ts",

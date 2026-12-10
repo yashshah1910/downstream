@@ -10,6 +10,7 @@ import { inclusionP, isSampled, stratumOf, STRATA } from "./sample.ts";
 import { DAY, dayStart } from "./days.ts";
 import type { Swap } from "./attribution.ts";
 import { api } from "./onchain.ts";
+import { refreshTokenizedAssets } from "./rwa.ts";
 import { classify, LST, MAJOR, QUOTE, type TokenMeta } from "./tokens.ts";
 
 export const OUT = resolve(ROOT, "web/data");
@@ -44,7 +45,7 @@ export async function enrichTokens(db: Db, addrs: string[]): Promise<void> {
   const known = new Set((db.prepare("SELECT address FROM tokens WHERE symbol IS NOT NULL").all() as any[]).map((r) => r.address));
   const missing = [...new Set(addrs)].filter((a) => !known.has(a) && !QUOTE[a]);
   const up = db.prepare(`INSERT INTO tokens (address, symbol, name, fdv_usd, mcap_usd, updated_at) VALUES (?, ?, ?, ?, ?, ?)
-    ON CONFLICT(address) DO UPDATE SET symbol=excluded.symbol, name=excluded.name, fdv_usd=excluded.fdv_usd, mcap_usd=excluded.mcap_usd, updated_at=excluded.updated_at`);
+    ON CONFLICT(address) DO UPDATE SET symbol=COALESCE(excluded.symbol, tokens.symbol), name=COALESCE(excluded.name, tokens.name), fdv_usd=excluded.fdv_usd, mcap_usd=excluded.mcap_usd`);
   for (let i = 0; i < missing.length; i += 30) {
     try {
       const doc = await api.tokensMulti(missing.slice(i, i + 30));
@@ -72,6 +73,7 @@ export interface DaySnapshot extends DayIndex {
 export async function buildDay(db: Db, day: string, enrich = hasProKey()): Promise<DaySnapshot | null> {
   const { inputs, bots, tape } = walletInputs(db, day);
   if (!inputs.length) return null;
+  if (enrich) await refreshTokenizedAssets(db, (s) => console.log(s)).catch((e) => console.error(`stock list: ${e.message}`));
   let metaMap = tokenMetaMap(db);
   const meta = (a: string): TokenMeta | undefined => metaMap.get(a) ?? undefined;
   const d0 = dayStart(day);

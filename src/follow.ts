@@ -16,10 +16,10 @@ export const BOT_ROWS = 900;
 export const BOT_TAPE_TRADES = 150;
 const followLimiter = new RateLimiter(config.followRpm);
 
-export function tokenMetaMap(db: Db): Map<string, { symbol: string | null; name: string | null; fdvUsd: number | null }> {
+export function tokenMetaMap(db: Db): Map<string, { symbol: string | null; name: string | null; fdvUsd: number | null; isStock: boolean }> {
   const m = new Map();
-  for (const r of db.prepare("SELECT address, symbol, name, fdv_usd FROM tokens").all() as any[])
-    m.set(r.address, { symbol: r.symbol, name: r.name, fdvUsd: r.fdv_usd });
+  for (const r of db.prepare("SELECT address, symbol, name, fdv_usd, class FROM tokens").all() as any[])
+    m.set(r.address, { symbol: r.symbol, name: r.name, fdvUsd: r.fdv_usd, isStock: r.class === "stock" });
   return m;
 }
 
