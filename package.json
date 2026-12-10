@@ -10,6 +10,9 @@
   "scripts": {
     "collect": "node --no-warnings src/cli.ts collect",
     "collect:loop": "node --no-warnings src/cli.ts loop",
+    "collector:start": "sh scripts/collector.sh start",
+    "collector:stop": "sh scripts/collector.sh stop",
+    "collector:status": "sh scripts/collector.sh status",
     "follow": "node --no-warnings src/cli.ts follow",
     "backfill": "node --no-warnings src/cli.ts backfill",
     "build": "node --no-warnings src/cli.ts build",

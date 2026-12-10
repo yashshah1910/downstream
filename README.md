@@ -31,7 +31,8 @@ To collect your own data you need a CoinGecko API key on the Analyst plan or abo
 
 ```bash
 cp .env.example .env               # then put your key in COINGECKO_API_KEY
-npm run collect:loop               # pool tape every 15 min + wallet follow-ups, runs until stopped
+npm run collector:start            # pool tape every 15 min + wallet follow-ups, in the background
+npm run collector:status           # is it running, last log lines (collector:stop to stop)
 npm run backfill -- 2026-12-09     # optional: fill a past day (the range endpoints reach back 30 days)
 npm run build                      # compute the last 3 days into web/data/
 npm start
