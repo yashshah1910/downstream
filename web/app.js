@@ -203,7 +203,7 @@ function findings() {
   const act = (DAY.byActivity ?? []).filter((g) => g.wallets >= 10);
   if (act.length >= 2) {
     const lo = act[0], hi = act[act.length - 1];
-    out.push(`Busy traders carry the headline. ${lo.group.split(" (")[0]} sellers (${lo.wallets} wallets) put ${pct(lo.retention)} back in long-tail tokens ${horizon()}; ${hi.group.split(" (")[0].toLowerCase()} ones (${hi.wallets} wallets) ${pct(hi.retention)}, and they made ${pct(hi.exitUsd / act.reduce((a, g) => a + g.exitUsd, 0))} of the exit dollars.`);
+    out.push(`Busy traders carry the headline. ${lo.group.split(" (")[0]} sellers (${lo.wallets} wallets) put ${pct(lo.retention)} of their exit dollars back in long-tail tokens ${horizon()}; ${hi.group.split(" (")[0].toLowerCase()} ones (${hi.wallets} wallets) ${pct(hi.retention)}, and they made ${pct(hi.exitUsd / act.reduce((a, g) => a + g.exitUsd, 0))} of the exit dollars.${r.medianSeller != null ? ` Yet the typical seller stays: the median seller put ${pct(r.medianSeller)} of their own exits back, so the money leaving is a minority of large cash-outs.` : ""}`);
   }
   if (DAY.reload.medianMinutes != null) {
     const fast = r.byLag.find((l) => l.within === "1h");

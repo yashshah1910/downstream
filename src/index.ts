@@ -64,6 +64,8 @@ export interface DayIndex {
     redeployed: number; // any destination within the horizon
     /** Parked in a pool's quote asset (WBTC, a stock) at the horizon: neither a purchase nor idle money. At 24 hours, the holds. */
     inTransit: number;
+    /** Median over sellers of each one's own retention: what the typical seller did, not the typical dollar. */
+    medianSeller: number | null;
     retention: number; // back into long-tail tokens (other or same)
     byClass: Record<DestClass, number>;
     notRedeployed: number;
@@ -211,6 +213,9 @@ export function computeDayIndex(wallets: WalletInput[], opts: IndexOptions): Day
     u.ret += edgeUsd(x, (e) => inH(e) && isRetained(e));
   }
   const units = [...perWallet.values()];
+  // The typical seller: each wallet's own retention, the median over wallets (weighted like everything else).
+  const seen = units.filter((u) => u.den > 0);
+  const medianSeller = weightedMedian(seen.map((u) => u.ret / u.den), seen.map((u) => u.w));
   const B = opts.bootstrap ?? 500;
   const redeployedCI = B > 0 ? bootstrapRatio(units.map((u) => ({ num: u.any, den: u.den, w: u.w, stratum: u.stratum })), B, 7) : null;
   const retentionCI = B > 0 ? bootstrapRatio(units.map((u) => ({ num: u.ret, den: u.den, w: u.w, stratum: u.stratum })), B, 11) : null;
@@ -404,7 +409,7 @@ export function computeDayIndex(wallets: WalletInput[], opts: IndexOptions): Day
       sourceTokens: srcMap.size,
       windowComplete: exitW ? completeUsd / exitW : 0,
     },
-    rates: { horizonHours: H / 3600, horizonCoverage: exitW ? hW / exitW : 0, redeployed, retention, byClass, inTransit, notRedeployed: Math.max(0, 1 - redeployed - inTransit), redeployedCI, retentionCI, byLag },
+    rates: { horizonHours: H / 3600, horizonCoverage: exitW ? hW / exitW : 0, redeployed, retention, medianSeller, byClass, inTransit, notRedeployed: Math.max(0, 1 - redeployed - inTransit), redeployedCI, retentionCI, byLag },
     reload: { medianMinutes: weightedMedian(reloadVals, reloadW), medianMinutesUsd: weightedMedian(reloadVals, reloadUsdW), lots: reloadVals.length },
     magnets, feeders, pairs, launchpads,
     stocks: {
