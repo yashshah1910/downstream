@@ -113,7 +113,7 @@ function renderLede() {
   const t = DAY.tape, smp = DAY.sampling;
   const examined = (smp?.followed ?? c.wallets) + (smp?.bots ?? 0);
   $("#lede-sub").textContent =
-    `Retention${ci}: ${pct(r.byClass.longtail)} into other long-tail tokens and ${pct(r.byClass.same)} back into the token just sold. ${pct(r.redeployed)} bought some token, including ${pct(r.byClass.major)} majors and ${pct(r.byClass.stock, 1)} tokenized stocks; ${r.inTransit > 0.005 ? `${pct(r.inTransit)} stayed parked in the pool's quote asset (WBTC, a stock) with no onward trade CoinGecko indexed, and ` : ""}${pct(r.notRedeployed)} was not redeployed onchain ${within}. Median reload: ${mins(DAY.reload.medianMinutes)}${(r.horizonHours ?? 24) < 24 ? ` (among reloads ${within})` : ""}.`;
+    `Retention${ci}: ${pct(r.byClass.longtail)} into other long-tail tokens and ${pct(r.byClass.same)} back into the token just sold. ${pct(r.redeployed)} bought some token, including ${pct(r.byClass.major)} majors and ${pct(r.byClass.stock, 1)} tokenized stocks; ${r.inTransit > 0.005 ? ((r.horizonHours ?? 24) < 24 ? `${pct(r.inTransit)} was still in the pool's quote asset (WBTC, a stock), not yet moved on, and ` : `${pct(r.inTransit)} stayed parked in the pool's quote asset (WBTC, a stock) with no onward trade CoinGecko indexed, and `) : ""}${pct(r.notRedeployed)} was not redeployed onchain ${within}. Median reload: ${mins(DAY.reload.medianMinutes)}${(r.horizonHours ?? 24) < 24 ? ` (among reloads ${within})` : ""}.`;
   $("#lede-meta").textContent =
     `Bots and market makers, ${pct(t.exitUsd ? t.botExitUsd / t.exitUsd : 0)} of exit dollars on the tape, are set aside. ` +
     `${examined.toLocaleString()}${smp?.sampled ? ` of ${smp.sampled.toLocaleString()}` : ""} sampled sellers examined (${(smp?.followed ?? c.wallets).toLocaleString()} people followed, ${(smp?.bots ?? 0).toLocaleString()} found to be bots).` +
@@ -410,12 +410,12 @@ $("#wallet-form").addEventListener("submit", async (e) => {
     if (!w.exits) { out.innerHTML = `<p>This wallet sold no long-tail Solana tokens in the last 7 days (${w.trades} trades seen), so there is no flow to compare.</p>`; return; }
     // Compare at 24 hours: the open day if it is read that long, else the latest day that is.
     const day24 = (DAY.rates.horizonHours ?? 24) === 24 ? null : [...IDX.days].reverse().find((d) => (d.horizonHours ?? 24) === 24 && d.wallets >= 20);
-    const crowd = day24 ? { retention: day24.retention, notRedeployed: Math.max(0, 1 - day24.redeployed) } : DAY.rates;
+    const crowd = day24 ? { retention: day24.retention, notRedeployed: Math.max(0, 1 - day24.redeployed - (day24.parked ?? 0)) } : DAY.rates;
     const crowdReload = day24 ? day24.reloadMin : DAY.reload.medianMinutes;
     out.innerHTML = `<div class="vs">
       <div><div class="k">Back into long-tail tokens</div><div class="v">${pct(w.retention)}</div><div class="c">crowd ${pct(crowd.retention)}</div></div>
       <div><div class="k">Median reload</div><div class="v">${mins(w.medianReloadMin)}</div><div class="c">crowd ${mins(crowdReload)}</div></div>
-      <div><div class="k">Not redeployed onchain</div><div class="v">${pct(Math.max(0, 1 - w.redeployed))}</div><div class="c">crowd ${pct(crowd.notRedeployed)}</div></div>
+      <div><div class="k">Not redeployed onchain</div><div class="v">${pct(Math.max(0, 1 - w.redeployed - (w.parked ?? 0)))}</div><div class="c">crowd ${pct(crowd.notRedeployed)}</div></div>
     </div><p>Both read at 24 hours after each sale; the crowd is ${day24 ? dayLabel(day24.day) : dayLabel(DAY.day)}. ${w.exits} exits worth ${fmtUsd(w.exitUsd)} in the last 7 days${w.recentExits ? ` (${w.recentExits} more from the last 24 hours wait for their window to close)` : ""}${w.truncated ? " (very active wallet: only the most recent 1,500 trades were read)" : ""}. Biggest destinations: ${w.topDestinations.map((d) => `<a href="https://solscan.io/token/${esc(d.token)}" target="_blank" rel="noopener">${esc(d.symbol || d.token.slice(0, 6))}</a> ${fmtUsd(d.usd)}`).join(", ") || "none"}.</p>`;
   } catch (err) {
     out.innerHTML = `<p class="err">${esc(err.message)}</p>`;

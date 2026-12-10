@@ -35,7 +35,9 @@ export async function walletFlow(db: Db, wallet: string): Promise<unknown> {
   const allLots = r.lots.filter((l) => classify(l.token, m(l.token)) === "longtail");
   const lots = allLots.filter((l) => l.ts <= to - WINDOW_SEC);
   const lotIdx = new Set(lots.map((l) => l.idx));
-  const edges = r.edges.filter((e) => lotIdx.has(e.lot));
+  // Like the index: a hold of a pool's quote asset is "parked", not a purchase.
+  const edges = r.edges.filter((e) => lotIdx.has(e.lot) && !e.held);
+  const parkedUsd = r.edges.filter((e) => lotIdx.has(e.lot) && e.held).reduce((a, e) => a + e.usd, 0);
   const exitUsd = lots.reduce((a, l) => a + l.usd, 0);
   const cls = (e: { src: string; dst: string }) => (e.src === e.dst ? "same" : classify(e.dst, m(e.dst)));
   const byClass: Record<string, number> = { longtail: 0, same: 0, major: 0, stock: 0, lst: 0 };
@@ -47,6 +49,7 @@ export async function walletFlow(db: Db, wallet: string): Promise<unknown> {
     wallet, from, to, trades: swaps.length, truncated: Boolean(cursor),
     exits: lots.length, exitUsd, recentExits: allLots.length - lots.length,
     redeployed: exitUsd ? edges.reduce((a, e) => a + e.usd, 0) / exitUsd : 0,
+    parked: exitUsd ? parkedUsd / exitUsd : 0,
     retention: exitUsd ? (byClass.longtail + byClass.same) / exitUsd : 0,
     byClass: Object.fromEntries(Object.entries(byClass).map(([k, v]) => [k, exitUsd ? v / exitUsd : 0])),
     medianReloadMin: weightedMedian(reload, reload.map(() => 1)),

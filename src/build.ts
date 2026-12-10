@@ -226,7 +226,7 @@ export function writeSnapshot(snap: DaySnapshot, fng?: [string, number, string][
   const idx = existsSync(idxPath) ? JSON.parse(readFileSync(idxPath, "utf8")) : { days: [] };
   const row = {
     day: snap.day, final: snap.final, retention: snap.rates.retention, redeployed: snap.rates.redeployed,
-    retentionCI: snap.rates.retentionCI, byClass: snap.rates.byClass, reloadMin: snap.reload.medianMinutes,
+    retentionCI: snap.rates.retentionCI, byClass: snap.rates.byClass, parked: snap.rates.inTransit, reloadMin: snap.reload.medianMinutes,
     wallets: snap.coverage.wallets, exitUsd: snap.coverage.exitUsdWeighted, stocksShare: snap.stocks.share, backfill: snap.backfill, inProgress: snap.inProgress,
     followRate: snap.sampling.followRate, retentionRange: snap.sensitivity.retentionRange,
     horizonHours: snap.rates.horizonHours,
