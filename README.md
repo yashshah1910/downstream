@@ -98,14 +98,16 @@ On day 1 we checked that wallet trades return the same trade IDs as the pool tap
 ## How Solana is used
 
 - **The dataset is Solana onchain swap behaviour.** Every flow on the dashboard links to its two Solana transaction signatures on Solscan.
-- **Onchain verification.** Each build re-fetches 50 reproducibly sampled edges with `getTransaction` from a Solana RPC. It checks that the trader signed both transactions, that the sold token left the signer set in the sale, and that the bought token arrived in the purchase. The dashboard shows the result (for example "47 of 50 confirmed on Solana") and lists each failure with its reason.
+- **Onchain verification.** Each build re-fetches 50 reproducibly sampled edges with `getTransaction` from a Solana RPC. It checks that the trader signed both transactions, that the sold token left the signer set in the sale and the bought token arrived in the purchase, and that both balance changes match the token amounts CoinGecko reported (within 2%). This confirms the trades themselves; that the sale's proceeds paid for the buy is the method's assumption. The dashboard shows the result (for example "47 of 50 sampled trades confirmed onchain") and lists each failure with its reason.
 - **Wallet connection (read-only).** "Your flow" can fill in the address from Phantom, Solflare or any injected Solana wallet. Nothing is signed.
 
 ## Demo script (3 minutes)
 
+Demo video: to be linked here at submission.
+
 | Time | On screen | Say |
 |---|---|---|
-| 0:00–0:15 | Today, headline sentence | "Yesterday sellers took $X out of Solana's long-tail tokens. A hundred dashboards show which sector grew. We followed the wallets." |
+| 0:00–0:15 | Today, headline sentence | "Yesterday non-bot sellers took $X out of Solana's long-tail tokens. A hundred dashboards show which sector grew. We followed the wallets." |
 | 0:15–0:50 | The river, then the findings | Read the retention number and its interval. Trace the widest band (pump.fun → pump.fun). Point to "not redeployed onchain" and the median reload time. |
 | 0:50–1:25 | Flows: click the top feeder | "Where did this token's sellers go?" Open one row's **sell** and **buy** on Solscan: the same wallet, minutes apart. Scroll to Method: "50 random edges re-checked on Solana, 47 confirmed." |
 | 1:25–1:50 | Launchpad matrix, magnets | Launchpad loyalty in one row. The strongest magnet, with how many wallets and source tokens fed it. |

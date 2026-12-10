@@ -25,7 +25,9 @@ Following every seller would cost too many API calls, so a stratified sample is 
 
 Selection is deterministic: a wallet is in the sample when `sha256(wallet | day)` mapped to [0, 1) is below *p*. Because *p* only rises with size, a wallet sampled early in the day stays sampled if its exits grow. Every followed wallet carries the weight **1/p** (a Horvitz–Thompson estimator), so the published dollar figures estimate what *all* tape sellers did, not just the sample.
 
-**Automated wallets** are set aside and counted separately: wallets with 150 or more $25+ trades on the tape in one day, or 900 or more trades in their 48-hour follow-up window. Market makers, arbitrage and sniper bots fall here. The coverage table shows how many there were and how much they sold.
+Some sampled sellers are not followed yet (the follow-up runs after the day ends, under a rate limit). Rather than letting them drop out of the totals, each followed wallet's weight is scaled by *sampled ÷ followed* in its stratum: the followed wallets of a stratum stand for its unfollowed ones (a nonresponse adjustment). Sampled wallets found to be bots leave the count. The coverage table shows sampled and followed counts per stratum, and **the headline states a dollar total only once 90% of sampled sellers are followed**; before that it states the retention rate alone.
+
+**Automated wallets** are set aside and counted separately. On a typical day they make most of the exit dollars on the tape (95% on 10 Dec), which is why every figure is about non-bot sellers: wallets with 150 or more $25+ trades on the tape in one day, or 900 or more trades in their 48-hour follow-up window (a top-up fetch adds to the first fetch's count). To save calls, a wallet whose first full pages cover at least three hours of trading at a pace that would reach 1,800 trades in the window is set aside early; one busy hour is never enough. Market makers, arbitrage and sniper bots fall here. The coverage table shows how many there were and how much they sold.
 
 ## 3. Following a wallet
 
@@ -62,11 +64,13 @@ Only exits of **long-tail** tokens made during day D count. With *w* = 1/p:
 - **Redeployment rate** = the same with edges into any token.
 - **Not redeployed onchain** = 1 − redeployment rate.
 - **Reload time** = for each exit with a long-tail redeployment, the minutes to the first one. The median is reported per exit (each weighted by w) and per dollar.
-- **Magnets** = destinations ranked by weighted dollars in from *other* tokens, with the number of wallets and source tokens.
+- **Magnets** = destinations ranked by weighted dollars in from *other* tokens, with the number of wallets and source tokens. Magnets, feeders and pairs are listed only when at least **three different wallets** make them up; one wallet's trade is an anecdote.
 - **Launchpad matrix** = the launchpad of the sold token's pool (`pool_dex`: pump.fun and PumpSwap count as pump.fun; also bonk.fun, Bags, Meteora DBC, LaunchLab, Moonit and others) against where its proceeds went.
-- **Winners vs losers** = an exit counts as a profit or a loss when the wallet's buys of that token appear earlier in the window. Average cost of those buys is compared with the sale price. Positions opened before the window are shown as their own group.
+- **Winners vs losers** = an exit counts as a profit or a loss when the wallet's buys of that token appear earlier in the window. Average cost of those buys is compared with the sale proceeds, with the amount sold summed over every leg of the sale's transaction. Positions opened before the window are shown as their own group. Because profit and loss can only be known for same-window round trips, those two groups are same-day traders and should be compared with each other, not with the third group. Each group carries a bootstrap interval, and the dashboard states a difference only when both groups have at least 10 wallets and the intervals do not overlap.
 
-**Uncertainty**: 95% intervals come from a bootstrap that resamples wallets (the sampling unit) 500 times. Retention is also shown with 1-hour and 6-hour windows.
+**Uncertainty**: 95% intervals come from a bootstrap that resamples wallets (the sampling unit) 500 times, within each sampling stratum so every stratum keeps its size. The certainty strata (p = 100%) are resampled too, because not every sampled wallet in them has been followed; this makes the interval conservative. Retention is also shown with 1-hour and 6-hour windows, with newest-first (LIFO) matching, and among wallets with fewer than 50 trades on the tape (a stricter bot rule).
+
+**Gross, not net.** Exit dollars are gross: a wallet that sells A, buys B and sells B the same day contributes both sales. Retention is a share of that gross flow.
 
 ## 6. What is excluded, and the known limits
 
