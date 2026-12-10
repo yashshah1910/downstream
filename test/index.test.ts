@@ -115,3 +115,10 @@ test("sampling is deterministic, stratified and monotone in exit size", () => {
   }
   assert.ok(Math.abs(in0 / 4000 - inclusionP(10)) < 0.03);
 });
+
+test("a full first page covering a sliver of the window projects a bot", async () => {
+  const { projectedRows, BOT_ROWS } = await import("../src/follow.ts");
+  assert.ok(projectedRows(300, 3600, 48 * 3600) >= 2 * BOT_ROWS); // 300 trades in 1h of a 48h window
+  assert.ok(projectedRows(300, 30 * 3600, 48 * 3600) < 2 * BOT_ROWS); // 300 in 30h: an active human
+  assert.equal(projectedRows(120, 600, 48 * 3600), 120); // not a full page: no projection
+});

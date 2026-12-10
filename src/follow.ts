@@ -52,20 +52,31 @@ export async function followWallet(db: Db, wallet: string, day: string, nowS: nu
   const from = prev?.fetched_until ? Math.max(d0, prev.fetched_until - 600) : d0;
   const to = Math.min(windowEnd, nowS - 120); // 'to' may not be later than the server's clock
   let rows = 0, pages = 0, cursor: string | undefined, status = to >= windowEnd ? "done" : "partial";
+  let oldest = Infinity, newest = -Infinity;
   do {
     await followLimiter.take();
     const doc = await api.walletTrades(wallet, isoMinute(from), isoMinute(to), cursor);
     rows += doc.data.length;
     pages++;
     insertTrades(db, doc.data, "wallet");
+    for (const t of doc.data) { const ts = Date.parse(t.attributes.block_timestamp) / 1000; oldest = Math.min(oldest, ts); newest = Math.max(newest, ts); }
     cursor = doc.meta?.next_cursor ?? undefined;
-    if (rows >= BOT_ROWS) { status = "bot"; break; }
+    if (rows >= BOT_ROWS || (cursor && projectedRows(rows, newest - oldest, to - from) >= 2 * BOT_ROWS)) { status = "bot"; break; }
   } while (cursor);
   db.prepare(`INSERT INTO follows (wallet, day, status, rows, pages, fetched_at, fetched_until) VALUES (?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(wallet, day) DO UPDATE SET status=excluded.status, rows=COALESCE(follows.rows,0)+excluded.rows,
       pages=COALESCE(follows.pages,0)+excluded.pages, fetched_at=excluded.fetched_at, fetched_until=excluded.fetched_until`)
     .run(wallet, day, status, rows, pages, nowS, to);
   return { rows, pages, status };
+}
+
+/**
+ * Rows the whole window would hold at the pace seen so far. A full first page covering a small slice of
+ * a 48-hour window marks an automated wallet early, saving the remaining pages.
+ */
+export function projectedRows(rows: number, coveredSec: number, windowSec: number): number {
+  if (rows < 300 || coveredSec <= 0) return rows;
+  return (rows * windowSec) / Math.max(coveredSec, 60);
 }
 
 export interface FollowPlan { day: string; wallets: string[]; }

@@ -31,6 +31,9 @@ async function getJson(url) {
   return r.json();
 }
 
+const theme = new URLSearchParams(location.search).get("theme");
+if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
+
 async function init() {
   try {
     IDX = await getJson("data/index.json");
