@@ -83,6 +83,8 @@ export interface TokenMeta {
   isStock?: boolean;
   /** In CoinGecko's stablecoins category: counts as money, like USDC. */
   isStable?: boolean;
+  /** The Solana mint of a coin worth $1B+ on CoinGecko (bridged ZEC, for example): a major whatever its pool FDV. */
+  isMajor?: boolean;
 }
 
 /** FDV above which an unlisted token is treated as a major rather than long tail. */
@@ -95,7 +97,7 @@ export function classify(addr: string, meta?: TokenMeta): TokenClass {
   if (QUOTE[addr]) return "quote";
   if (meta?.isStable && !meta.isStock) return "quote";
   if (LST[addr]) return "lst";
-  if (MAJOR[addr]) return "major";
+  if (MAJOR[addr] || meta?.isMajor) return "major";
   if (meta?.isStock) return "stock";
   if (meta?.name && STOCK_NAME.test(meta.name)) return "stock";
   if (meta?.fdvUsd && meta.fdvUsd >= MAJOR_FDV_USD) return "major";

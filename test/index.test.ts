@@ -211,3 +211,17 @@ test("the bot cutoff is a pace, scaled to the part of the 48-hour window seen", 
   assert.equal(botThreshold(150, 20 * H), 125); // 20 hours seen: 125 trades is already 150 a day
   assert.equal(botThreshold(150, 60 * H), 300); // never more than the window
 });
+
+test("launchpad is the token's origin: a graduated pump.fun token on Raydium stays pump.fun", async () => {
+  const { launchpadOf } = await import("../src/index.ts");
+  assert.equal(launchpadOf("raydium", "Abc123pump"), "pump.fun");
+  assert.equal(launchpadOf("letsbonk-fun", "Xyz789"), "bonk.fun");
+  assert.equal(launchpadOf("raydium", "Xyz789"), "Other DEX");
+});
+
+test("stocks need three wallets to be listed, like magnets", () => {
+  const one = [wallet("a", 1, [sw(0, "MEME1", SOL, 100), sw(60, SOL, "STOCKx", 100)])];
+  const r = computeDayIndex(one, { dayStart: D0, meta, bootstrap: 0 });
+  close(r.stocks.share, 1);
+  assert.equal(r.stocks.top.length, 0);
+});

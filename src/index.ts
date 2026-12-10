@@ -77,13 +77,17 @@ export interface DayIndex {
 }
 
 export interface Ranked { token: string; usd: number; wallets: number; sources: number; }
-export interface Feeder { token: string; exitUsd: number; wallets: number; redeployed: number; retention: number; topDest: string | null; }
+/** retention includes rebuys of the token itself; rebuy is that part alone. topDest is the largest other long-tail destination. */
+export interface Feeder { token: string; exitUsd: number; wallets: number; redeployed: number; retention: number; rebuy: number; topDest: string | null; }
 export interface Pair { src: string; dst: string; usd: number; wallets: number; medianLagMin: number | null; example: { sellTx: string; buyTx: string } }
 export interface SourceDetail { exitUsd: number; wallets: number; dests: { token: string; cls: DestClass; usd: number; wallets: number }[]; notRedeployedUsd: number; medianReloadMin: number | null; }
 
-function launchpadOf(dex: string | null | undefined, mint: string): string {
-  if (dex && LAUNCHPAD_DEX[dex]) return LAUNCHPAD_DEX[dex];
-  return launchpadFromMint(mint) ?? "Other DEX";
+/**
+ * A token's launchpad of origin: its vanity mint suffix when it has one (pump.fun mints end in "pump", so a
+ * graduated pump.fun token trading on Raydium stays pump.fun), else the launchpad venue of the pool it traded in.
+ */
+export function launchpadOf(dex: string | null | undefined, mint: string): string {
+  return launchpadFromMint(mint) ?? (dex && LAUNCHPAD_DEX[dex]) ?? "Other DEX";
 }
 
 export function destClass(src: string, dst: string, meta: IndexOptions["meta"]): DestClass {
@@ -209,14 +213,15 @@ export function computeDayIndex(wallets: WalletInput[], opts: IndexOptions): Day
   // Magnets (destinations, excluding rebuys of the same token), feeders (sources) and pairs.
   const magnetMap = new Map<string, { usd: number; wallets: Set<string>; sources: Set<string> }>();
   const pairMap = new Map<string, { src: string; dst: string; usd: number; wallets: Set<string>; lags: number[]; lw: number[]; example: Edge }>();
-  type Src = { exitUsd: number; wallets: Set<string>; any: number; ret: number; dests: Map<string, { usd: number; wallets: Set<string> }>; reload: number[]; rw: number[] };
+  type Src = { exitUsd: number; wallets: Set<string>; any: number; ret: number; same: number; dests: Map<string, { usd: number; wallets: Set<string> }>; reload: number[]; rw: number[] };
   const srcMap = new Map<string, Src>();
   for (const x of exits) {
-    const s: Src = srcMap.get(x.lot.token) ?? { exitUsd: 0, wallets: new Set(), any: 0, ret: 0, dests: new Map(), reload: [], rw: [] };
+    const s: Src = srcMap.get(x.lot.token) ?? { exitUsd: 0, wallets: new Set(), any: 0, ret: 0, same: 0, dests: new Map(), reload: [], rw: [] };
     s.exitUsd += x.w * x.lot.usd;
     s.wallets.add(x.wallet);
     s.any += x.w * edgeUsd(x);
     s.ret += x.w * edgeUsd(x, isRetained);
+    s.same += x.w * edgeUsd(x, (e) => e.src === e.dst);
     const lt = x.edges.filter((e) => cls(e) === "longtail").map((e) => e.lag);
     if (lt.length) { s.reload.push(Math.min(...lt) / 60); s.rw.push(x.w); }
     srcMap.set(x.lot.token, s);
@@ -247,7 +252,7 @@ export function computeDayIndex(wallets: WalletInput[], opts: IndexOptions): Day
   const feeders: Feeder[] = [...srcMap].map(([token, s]) => {
     let top: string | null = null, topUsd = 0;
     for (const [d, v] of s.dests) if (d !== token && destClass(token, d, opts.meta) === "longtail" && v.usd > topUsd) { top = d; topUsd = v.usd; }
-    return { token, exitUsd: s.exitUsd, wallets: s.wallets.size, redeployed: s.exitUsd ? s.any / s.exitUsd : 0, retention: s.exitUsd ? s.ret / s.exitUsd : 0, topDest: top };
+    return { token, exitUsd: s.exitUsd, wallets: s.wallets.size, redeployed: s.exitUsd ? s.any / s.exitUsd : 0, retention: s.exitUsd ? s.ret / s.exitUsd : 0, rebuy: s.exitUsd ? s.same / s.exitUsd : 0, topDest: top };
   }).filter((f) => f.wallets >= MIN_WALLETS).sort((a, b) => b.exitUsd - a.exitUsd).slice(0, 25);
   const pairs: Pair[] = [...pairMap.values()].filter((p) => p.wallets.size >= MIN_WALLETS).map((p) => ({
     src: p.src, dst: p.dst, usd: p.usd, wallets: p.wallets.size, medianLagMin: weightedMedian(p.lags, p.lw),
@@ -352,7 +357,8 @@ export function computeDayIndex(wallets: WalletInput[], opts: IndexOptions): Day
     magnets, feeders, pairs, launchpads,
     stocks: {
       share: exitW ? stockUsd / exitW : 0, usd: stockUsd,
-      top: [...stockMap].map(([token, m]) => ({ token, usd: m.usd, wallets: m.wallets.size, sources: m.sources.size })).sort((a, b) => b.usd - a.usd).slice(0, 10),
+      top: [...stockMap].map(([token, m]) => ({ token, usd: m.usd, wallets: m.wallets.size, sources: m.sources.size }))
+        .filter((m) => m.wallets >= MIN_WALLETS).sort((a, b) => b.usd - a.usd).slice(0, 10),
     },
     winnersLosers: [
       group("Sold at a profit", (x) => x.pnl !== null && x.pnl > 0),
