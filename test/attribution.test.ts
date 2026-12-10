@@ -181,3 +181,17 @@ test("a route with a gap (meme → WBTC → cbBTC, then a money leg) is an exit,
   assert.equal(r.edges.filter((e) => e.held).length, 0);
   close(r.edges.filter((e) => e.dst === "B").reduce((a, e) => a + e.usd, 0), 100);
 });
+
+test("the gap rule leaves genuine buys alone", () => {
+  const isTransit = (t: string) => t === "cbBTC" || t === "STOCKx";
+  const run = (swaps: Swap[]) => attribute(swaps, { isMoney, isTransit, windowSec: 24 * H, observedUntil: 48 * H });
+  // MEME → SOL → cbBTC in one transaction: a real move into cbBTC (kept to the end: a hold)
+  let r = run([sw(0, "MEME", SOL, 100, "t1"), sw(0, SOL, "cbBTC", 100, "t1")]);
+  close(r.edges.filter((e) => e.dst === "cbBTC").reduce((a, e) => a + e.usd, 0), 100);
+  // a stock bought with MEME proceeds plus the wallet's own SOL
+  r = run([sw(0, "MEME", SOL, 100, "t2"), sw(0, SOL, "STOCKx", 150, "t2")]);
+  close(r.edges.filter((e) => e.dst === "STOCKx").reduce((a, e) => a + e.usd, 0), 100);
+  // a small SOL → USDC leg beside a cbBTC buy is not a gap
+  r = run([sw(0, "MEME", "cbBTC", 65, "t3"), sw(0, SOL, USDC, 5, "t3")]);
+  close(r.edges.filter((e) => e.dst === "cbBTC").reduce((a, e) => a + e.usd, 0), 65);
+});

@@ -105,6 +105,8 @@ const HOP_TOLERANCE = 0.1;
  * its own, so USD values of the two legs of a hop can differ by more than 10%; token amounts cannot.
  */
 const HOP_TOLERANCE_AMT = 0.02;
+/** A route gap needs unexplained money spent worth at least this share of the pass-through asset received. */
+const GAP_MIN_SHARE = 0.75;
 
 /**
  * Collapses each transaction to what the wallet actually gave up and got. A routed swap
@@ -151,7 +153,16 @@ export function netTransactions(swaps: Swap[], isMoney: (t: string) => boolean, 
     // A route with a gap: the wallet ends up "holding" a pass-through asset (cbBTC) while the same transaction
     // also delivers money (…→ SOL). The leg in between went through a pool CoinGecko does not index, so the
     // pass-through asset was sold on, not kept: treat it as money.
-    if (got.length && got.every((g) => isTransit(g.t)) && group.some((s) => isMoney(s.to))) { got.length = 0; gapTxs++; }
+    if (got.length && got.every((g) => isTransit(g.t))) {
+      // The tell is money spent that the transaction never received (USDC out, no USDC in), with another
+      // money token coming in, for most of the pass-through asset's value. A purchase paid with the wallet's
+      // own SOL, or a sale split between SOL and cbBTC, spends money it also received, or none at all.
+      let unexplained = 0, otherIn = false;
+      for (const [t, x] of flow) if (isMoney(t)) { if (x.outUsd > 0 && x.inUsd === 0) unexplained += x.outUsd; }
+      for (const [t, x] of flow) if (isMoney(t) && x.inUsd > 0 && !(x.outUsd > 0 && x.inUsd === 0)) otherIn = true;
+      const gotUsd0 = got.reduce((a, g) => a + g.usd, 0);
+      if (otherIn && unexplained >= GAP_MIN_SHARE * gotUsd0) { got.length = 0; gapTxs++; }
+    }
     if (!sent.length && !got.length) { if (hops) arbTxs++; continue; }
     const first = group.reduce((a, b) => (a.id < b.id ? a : b));
     const base = { ts: first.ts, tx, pool: first.pool };
