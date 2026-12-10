@@ -10,6 +10,10 @@ The universe is refreshed every 30 minutes. It holds the top Solana pools by 24-
 
 A **seller** on day D is a wallet (the transaction signer, `tx_from_address`) that sold a long-tail token on the tape during D (UTC).
 
+**What population the index describes.** The tape decides *who* is in the frame; the follow-up decides *what is counted*. Once a seller is in, every long-tail exit they made on day D counts, in any pool, monitored or not. So the index's exit dollars (for 9 Dec, about $15M weighted) are several times the same sellers' exits on the monitored tape (about $4.6M): it describes everything these people sold that day, not only what the tape saw. The headline reads "of the money non-bot sellers took out", and that is its exact scope: non-bot wallets that sold on a monitored pool, and all their long-tail exits that day.
+
+**Who has been examined so far.** Within each day, sampled sellers are followed in order of wallet address. Addresses are hashes, so the examined part of a stratum is effectively a random subset of it; the unexamined sellers are treated as missing at random within their stratum, which is what post-stratification assumes.
+
 Backfilled days use the same range endpoint for the pools in the universe *at backfill time*. Tokens that had already died before then are missing, so backfilled days are flagged and drawn hollow on the history chart.
 
 ## 2. Which sellers are followed

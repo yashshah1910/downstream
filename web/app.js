@@ -203,7 +203,7 @@ function findings() {
   const act = (DAY.byActivity ?? []).filter((g) => g.wallets >= 10);
   if (act.length >= 2) {
     const lo = act[0], hi = act[act.length - 1];
-    out.push(`Busy traders carry the headline. ${lo.group.split(" (")[0]} sellers (${lo.wallets} wallets) put ${pct(lo.retention)} of their exit dollars back in long-tail tokens ${horizon()}; ${hi.group.split(" (")[0].toLowerCase()} ones (${hi.wallets} wallets) ${pct(hi.retention)}, and they made ${pct(hi.exitUsd / act.reduce((a, g) => a + g.exitUsd, 0))} of the exit dollars.${r.medianSeller != null ? ` Yet the typical seller stays: the median seller put ${pct(r.medianSeller)} of their own exits back, so the money leaving is a minority of large cash-outs.` : ""}`);
+    out.push(`Busy traders carry the headline. ${lo.group.split(" (")[0]} sellers (${lo.wallets} wallets) put ${pct(lo.retention)} of their exit dollars back in long-tail tokens ${horizon()}; ${hi.group.split(" (")[0].toLowerCase()} ones (${hi.wallets} wallets) ${pct(hi.retention)}, and they made ${pct(hi.exitUsd / act.reduce((a, g) => a + g.exitUsd, 0))} of the exit dollars.${r.medianSeller != null && r.medianSeller > r.retention + 0.05 ? ` Yet the typical seller stays: the median seller put ${pct(r.medianSeller)} of their own exits back, so the money leaving is a minority of large cash-outs.` : ""}`);
   }
   if (DAY.reload.medianMinutes != null) {
     const fast = r.byLag.find((l) => l.within === "1h");
@@ -257,6 +257,7 @@ function renderHistory() {
   const el = $("#history"); el.innerHTML = "";
   // A day still in progress has a growing tape: it joins the series once it has ended.
   const data = IDX.days.filter((d) => d.wallets >= 20 && !d.inProgress);
+  $("#history-cap").hidden = data.length < 2;
   if (data.length < 2) { el.innerHTML = `<p class="note">The series starts on ${dayLabel(IDX.days[0]?.day ?? DAY.day)}; a second day appears once its follow-up has run.</p>`; return; }
   const W = Math.max(320, el.clientWidth), H = 220, m = { t: 12, r: 16, b: 28, l: 44 };
   const svg = d3.select(el).append("svg").attr("class", "chart").attr("viewBox", `0 0 ${W} ${H}`);
