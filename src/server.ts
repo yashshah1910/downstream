@@ -17,6 +17,9 @@ const TYPES: Record<string, string> = {
 };
 const db = existsSync(resolve(ROOT, "data/downstream.sqlite")) ? openDb() : null;
 
+/** decodeURIComponent that returns null for malformed escapes (a stray %) instead of throwing. */
+const decode = (s: string): string | null => { try { return decodeURIComponent(s); } catch { return null; } };
+
 const send = (res: any, status: number, body: string | Buffer, type = "application/json; charset=utf-8") => {
   res.writeHead(status, { "content-type": type, "cache-control": "no-cache", "x-content-type-options": "nosniff" });
   res.end(body);
@@ -27,7 +30,8 @@ createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
     if (url.pathname.startsWith("/api/wallet/")) {
       if (!hasProKey() || !db) return send(res, 503, JSON.stringify({ error: "Wallet lookups need COINGECKO_API_KEY in .env (Analyst plan). The rest of the dashboard works without it." }));
-      const addr = decodeURIComponent(url.pathname.slice("/api/wallet/".length));
+      const addr = decode(url.pathname.slice("/api/wallet/".length));
+      if (addr === null) return send(res, 400, JSON.stringify({ error: "That is not a Solana address." }));
       try { return send(res, 200, JSON.stringify(await walletFlow(db, addr))); }
       catch (e: any) { return send(res, e.status ?? 502, JSON.stringify({ error: e.status === 400 ? e.message : "CoinGecko did not return this wallet's trades. Try again in a minute." })); }
     }
@@ -39,7 +43,9 @@ createServer(async (req, res) => {
       const f = resolve(ROOT, "." + url.pathname);
       if (existsSync(f)) return send(res, 200, await readFile(f), "text/plain; charset=utf-8");
     }
-    let path = normalize(decodeURIComponent(url.pathname)).replace(/^(\.\.[/\\])+/, "");
+    const decoded = decode(url.pathname);
+    if (decoded === null) return send(res, 400, "Bad request", "text/plain");
+    let path = normalize(decoded).replace(/^(\.\.[/\\])+/, "");
     if (path === "/" || path.startsWith("/t/")) path = "/index.html";
     const file = resolve(WEB, "." + path);
     if (!file.startsWith(WEB) || !existsSync(file)) return send(res, 404, "Not found", "text/plain");

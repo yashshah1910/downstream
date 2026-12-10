@@ -20,8 +20,14 @@ const mins = (m) => (m == null ? "–" : m < 1 ? "under a minute" : m < 90 ? `${
 const dayLabel = (d) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
-let IDX = null, DAY = null;
-const sym = (a) => DAY?.tokens?.[a]?.symbol || `${a.slice(0, 4)}…${a.slice(-4)}`;
+let IDX = null, DAY = null, DUP_SYMBOLS = new Set();
+/** Symbol for a mint; when two mints of the day share a symbol, a mint suffix tells them apart. */
+const sym = (a) => {
+  const s = DAY?.tokens?.[a]?.symbol;
+  if (!s) return `${a.slice(0, 4)}…${a.slice(-4)}`;
+  return DUP_SYMBOLS.has(s.toLowerCase()) ? `${s} (…${a.slice(-4)})` : s;
+};
+const showDollars = () => (DAY.sampling?.followRate ?? 0) >= 0.9;
 const tokLink = (a) => `<a class="tok" href="https://solscan.io/token/${esc(a)}" target="_blank" rel="noopener" title="${esc(DAY?.tokens?.[a]?.name || a)}">${esc(sym(a))}</a>`;
 const txLink = (sig, label) => `<a href="https://solscan.io/tx/${esc(sig)}" target="_blank" rel="noopener">${label}</a>`;
 
@@ -53,12 +59,16 @@ async function init() {
   sel.addEventListener("change", () => { history.replaceState(null, "", `?day=${sel.value}${location.hash}`); load(sel.value); });
   await load(sel.value);
   // Sections only reach their final height once data has rendered, so honour deep links now.
-  const target = location.hash && !location.hash.startsWith("#t=") ? document.querySelector(location.hash) : null;
+  let target = null;
+  try { target = location.hash && !location.hash.startsWith("#t=") ? document.querySelector(location.hash) : null; } catch { /* not a valid selector */ }
   if (target) target.scrollIntoView();
 }
 
 async function load(day) {
   DAY = await getJson(`data/days/${day}.json`);
+  const seen = new Map();
+  for (const t of Object.values(DAY.tokens ?? {})) if (t.symbol) { const k = t.symbol.toLowerCase(); seen.set(k, (seen.get(k) ?? 0) + 1); }
+  DUP_SYMBOLS = new Set([...seen].filter(([, n]) => n > 1).map(([k]) => k));
   $("#json-link").href = `data/days/${day}.json`;
   $("#note-link").href = `data/notes/${day}.md`;
   renderLede();
@@ -77,18 +87,25 @@ async function load(day) {
 
 function renderLede() {
   const r = DAY.rates, c = DAY.coverage;
-  const when = DAY.final ? "Within 24 hours" : "So far, within 24 hours";
-  $("#lede").textContent = `On ${dayLabel(DAY.day)}, sellers took ${fmtUsd(c.exitUsdWeighted)} out of Solana's long-tail tokens. ${when}, ${pct(r.retention)} of it was back in long-tail tokens.`;
-  const ci = r.retentionCI ? ` (95% interval ${pct(r.retentionCI[0])}–${pct(r.retentionCI[1])})` : "";
+  const when = DAY.final ? "within 24 hours" : "so far, within 24 hours";
+  $("#lede").textContent = showDollars()
+    ? `On ${dayLabel(DAY.day)}, non-bot sellers took ${fmtUsd(c.exitUsdWeighted)} out of Solana's long-tail tokens. ${when[0].toUpperCase() + when.slice(1)}, ${pct(r.retention)} of it was back in long-tail tokens.`
+    : `On ${dayLabel(DAY.day)}, ${pct(r.retention)} of the money non-bot sellers took out of Solana's long-tail tokens was back in long-tail tokens ${when}.`;
+  const ci = r.retentionCI ? `95% interval ${pct(r.retentionCI[0])}–${pct(r.retentionCI[1])}` : "";
+  const range = DAY.sensitivity?.retentionRange;
+  const t = DAY.tape, smp = DAY.sampling;
   $("#lede-sub").textContent =
-    `Retention${ci}. ${pct(r.redeployed)} went into any token, ${pct(r.byClass.major)} into majors and ${pct(r.byClass.stock, 1)} into tokenized stocks; ` +
+    `Retention: ${[ci, range ? `${pct(range[0])}–${pct(range[1])} whether sales are matched to buys oldest- or newest-first` : ""].filter(Boolean).join("; ")}. ` +
+    `${pct(r.redeployed)} went into any token, ${pct(r.byClass.major)} into majors and ${pct(r.byClass.stock, 1)} into tokenized stocks; ` +
     `${pct(r.notRedeployed)} was not redeployed onchain. Median reload time: ${mins(DAY.reload.medianMinutes)}. ` +
-    `Based on ${c.wallets.toLocaleString()} followed wallets standing for ${Math.round(c.walletsWeighted).toLocaleString()} sellers.` +
+    `Bots and market makers, ${pct(t.exitUsd ? t.botExitUsd / t.exitUsd : 0)} of exit dollars on the tape, are set aside. ` +
+    `${c.wallets.toLocaleString()}${smp?.sampled ? ` of ${smp.sampled.toLocaleString()}` : ""} sampled sellers followed so far, standing for ${Math.round(c.walletsWeighted).toLocaleString()} sellers.` +
+    (showDollars() ? "" : " The dollar total appears once 90% of sampled sellers are followed.") +
     (DAY.final ? "" : ` Provisional: ${pct(c.windowComplete)} of exit dollars have a complete 24-hour follow-up so far.`) +
     (DAY.backfill ? " Backfilled day: the token cohort is the pool universe at backfill time." : "");
   const v = DAY.verification;
   $("#verified").innerHTML = v && v.checked
-    ? `<a href="#method">${v.ok} of ${v.checked} sampled sell→buy links confirmed on Solana</a>`
+    ? `<a href="#method">${v.ok} of ${v.checked} sampled sell and buy trades confirmed onchain</a>`
     : "";
 }
 
@@ -164,15 +181,16 @@ function findings() {
   const r = DAY.rates, m = DAY.magnets[0];
   if (DAY.reload.medianMinutes != null) {
     const fast = r.byLag.find((l) => l.within === "1h");
-    out.push(`Exit money moves fast: ${pct(fast.retention)} of it was in another long-tail position within an hour, and the typical seller who reloaded did so after ${mins(DAY.reload.medianMinutes)}.`);
+    out.push(`Exit money moves fast: ${pct(fast.retention)} of it was back in long-tail tokens (rebuys of the same token included) within an hour, and the typical seller who reloaded into another token did so after ${mins(DAY.reload.medianMinutes)}.`);
   }
   if (m) out.push(`${sym(m.token)} was the strongest magnet, pulling ${fmtUsd(m.usd)} of other tokens' exit money from ${m.wallets} followed wallets who had sold ${m.sources} different tokens.`);
   const [win, loss] = DAY.winnersLosers;
-  if (win?.lots >= 20 && loss?.lots >= 20) {
-    const diff = win.retention - loss.retention;
-    out.push(Math.abs(diff) < 0.05
-      ? `Winners and losers behaved alike: sellers at a profit put ${pct(win.retention)} back into long-tail tokens, sellers at a loss ${pct(loss.retention)}.`
-      : `Sellers who took a ${diff > 0 ? "profit" : "loss"} were more likely to go straight back in: ${pct(Math.max(win.retention, loss.retention))} against ${pct(Math.min(win.retention, loss.retention))} for those who took a ${diff > 0 ? "loss" : "profit"}.`);
+  if (win?.wallets >= 10 && loss?.wallets >= 10 && win.retentionCI && loss.retentionCI) {
+    const apart = win.retentionCI[0] > loss.retentionCI[1] || loss.retentionCI[0] > win.retentionCI[1];
+    const hi = win.retention > loss.retention ? win : loss, lo = hi === win ? loss : win;
+    out.push(apart
+      ? `Among sellers who had bought the token the same day, those who took a ${hi === win ? "profit" : "loss"} went back in more: ${pct(hi.retention)} against ${pct(lo.retention)}, and the intervals do not overlap.`
+      : `Among sellers who had bought the token the same day, winners (${pct(win.retention)}) and losers (${pct(loss.retention)}) were not clearly different.`);
   }
   if (DAY.stocks.usd > 0 && DAY.stocks.top[0]) out.push(`${pct(DAY.stocks.share, 1)} of memecoin exit money crossed into tokenized stocks and gold, led by ${sym(DAY.stocks.top[0].token)} (${fmtUsd(DAY.stocks.top[0].usd)}).`);
   const lp = DAY.launchpads, pi = lp.rows.indexOf("pump.fun"), pc = lp.cols.indexOf("pump.fun");
@@ -232,7 +250,7 @@ function renderTables() {
   for (const tr of document.querySelectorAll("#feeders tr.clickable")) tr.addEventListener("click", (e) => { if (e.target.closest("a")) return; showToken(tr.dataset.token, true); });
   $("#pairs tbody").innerHTML = DAY.pairs.slice(0, 20).map((p) => `<tr><td>${tokLink(p.src)}</td><td class="arrow">→</td><td>${tokLink(p.dst)}</td><td class="num">${fmtUsd(p.usd)}</td><td class="num">${p.wallets}</td><td class="num">${p.medianLagMin != null ? mins(p.medianLagMin) : "–"}</td><td>${txLink(p.example.sellTx, "sell")} · ${txLink(p.example.buyTx, "buy")}</td></tr>`).join("") || emptyRow(7);
 }
-const emptyRow = (n) => `<tr><td colspan="${n}" class="note">Nothing for this day yet.</td></tr>`;
+const emptyRow = (n) => `<tr><td colspan="${n}" class="note">Nothing yet: a row needs at least three different wallets.</td></tr>`;
 function clsLabelShort(a) {
   const c = DAY.tokens?.[a]?.cls;
   return c === "stock" ? "stock" : c === "major" ? "major" : c === "lst" ? "LST" : "";
@@ -257,8 +275,11 @@ function hbars(rows) {
   return rows.map((r) => `<div class="dest-row"><span>${r.label}</span><div class="track"><div class="fill" style="width:${Math.min(100, r.v * 100)}%;background:${r.color}"></div></div><span class="num">${r.text}</span></div>`).join("");
 }
 function renderWinLose() {
-  $("#winlose").innerHTML = hbars(DAY.winnersLosers.map((g) => ({ label: `${esc(g.group)} <small class="note">(${g.lots} exits)</small>`, v: g.retention, color: css("--river"), text: pct(g.retention) })))
-    + `<p class="note">Bar: share back in long-tail tokens within 24 hours. Median reload: ${DAY.winnersLosers.map((g) => `${esc(g.group.toLowerCase())} ${mins(g.medianReloadMin)}`).join("; ")}.</p>`;
+  $("#winlose").innerHTML = hbars(DAY.winnersLosers.map((g) => ({
+    label: `${esc(g.group)} <small class="note">(${g.wallets ?? "?"} wallets, ${g.lots} exits)</small>`, v: g.retention, color: css("--river"),
+    text: `${pct(g.retention)}${g.retentionCI ? ` <small class="note">${pct(g.retentionCI[0])}–${pct(g.retentionCI[1])}</small>` : ""}`,
+  })))
+    + `<p class="note">Bar: share back in long-tail tokens within 24 hours, with a 95% interval. Profit and loss are known only for positions bought within the window, so those two groups are same-day traders; "bought before the window" holds everyone else. Median reload: ${DAY.winnersLosers.map((g) => `${esc(g.group.toLowerCase())} ${mins(g.medianReloadMin)}`).join("; ")}.</p>`;
 }
 function renderStocks() {
   const s = DAY.stocks;
@@ -293,21 +314,23 @@ function renderMethod() {
     <tr><td>Sellers of long-tail tokens on the pool tape</td><td>${t.sellers.toLocaleString()}</td></tr>
     <tr><td>Their exits on the tape</td><td>${fmtUsd(t.exitUsd)}</td></tr>
     <tr><td>Automated wallets set aside (bots, market makers)</td><td>${t.bots.toLocaleString()} · ${fmtUsd(t.botExitUsd)}</td></tr>
-    <tr><td>Wallets followed through their full trade history</td><td>${c.wallets.toLocaleString()}</td></tr>
-    <tr><td>Sellers they stand for (sum of 1/p weights)</td><td>${Math.round(c.walletsWeighted).toLocaleString()}</td></tr>
+    <tr><td>Sampled sellers followed through their full trade history</td><td>${c.wallets.toLocaleString()}${DAY.sampling?.sampled ? ` of ${DAY.sampling.sampled.toLocaleString()} (${pct(DAY.sampling.followRate)})` : ""}</td></tr>
+    <tr><td>Sellers they stand for (weights 1/p, scaled for sampled sellers not followed yet)</td><td>${Math.round(c.walletsWeighted).toLocaleString()}</td></tr>
     <tr><td>Exits followed / long-tail tokens sold</td><td>${c.exits.toLocaleString()} / ${c.sourceTokens.toLocaleString()}</td></tr>
     <tr><td>Exit dollars with a complete 24-hour window</td><td>${pct(c.windowComplete)}</td></tr>
-    <tr><td>Sampling rate by seller size</td><td>${DAY.sampling.strata.map((s) => `${esc(s.name)} ${pct(s.p)}`).join(", ")}</td></tr></table>`;
+    <tr><td>Sampling rate by seller size</td><td>${DAY.sampling.strata.map((s) => `${esc(s.name)} ${pct(s.p)}${s.sampled != null ? ` (${s.followed}/${s.sampled} followed)` : ""}`).join(", ")}</td></tr></table>`;
   const v = DAY.verification;
   const ver = v && v.checked ? `<h3>Checked against Solana</h3>
-    <p>${v.ok} of ${v.checked} randomly sampled sell→buy links were confirmed with <code>getTransaction</code> on a ${esc(v.rpc)}: the trader signed both transactions, the sold token left and the bought token arrived.</p>
+    <p>${v.ok} of ${v.checked} randomly sampled sell and buy trade pairs were confirmed with <code>getTransaction</code> on a ${esc(v.rpc)}: the trader signed both transactions, the sold token left and the bought token arrived, in the amounts CoinGecko reported (within 2%). This confirms the trades; that the sale's proceeds paid for the buy is the method's assumption.</p>
     ${v.failures.length ? `<table class="kv">${v.failures.map((f) => `<tr><td>${txLink(f.sellTx, "sell")} · ${txLink(f.buyTx, "buy")}</td><td>${esc(f.detail)}</td></tr>`).join("")}</table>` : ""}` : "";
   const s = DAY.sensitivity;
   $("#sensitivity").innerHTML = ver + `<h3>Does the answer depend on the method?</h3><table class="kv">
     <tr><td>Retention with a 1-hour window</td><td>${pct(s.window1h)}</td></tr>
     <tr><td>Retention with a 6-hour window</td><td>${pct(s.window6h)}</td></tr>
     <tr><td>Retention with a 24-hour window (headline)</td><td>${pct(s.window24h)}</td></tr>
-    <tr><td>95% bootstrap interval over wallets</td><td>${DAY.rates.retentionCI ? `${pct(DAY.rates.retentionCI[0])}–${pct(DAY.rates.retentionCI[1])}` : "–"}</td></tr></table>
+    <tr><td>Retention matching sales to buys newest-first (LIFO) instead of oldest-first</td><td>${s.lifoRetention != null ? pct(s.lifoRetention) : "–"}</td></tr>
+    <tr><td>Retention under a stricter bot rule (wallets with under ${s.strictBots?.maxTapeTrades ?? 50} trades on the tape)</td><td>${s.strictBots ? `${pct(s.strictBots.retention)} (${s.strictBots.wallets} wallets)` : "–"}</td></tr>
+    <tr><td>95% bootstrap interval over wallets, resampled within each sampling group</td><td>${DAY.rates.retentionCI ? `${pct(DAY.rates.retentionCI[0])}–${pct(DAY.rates.retentionCI[1])}` : "–"}</td></tr></table>
     <p class="note">FIFO and pro-rata matching give the same totals by construction; they differ only in which sold token gets credit. Top flows under each:</p>
     <table class="kv">${s.prorataTopPairs.slice(0, 5).map((p) => `<tr><td>${esc(sym(p.src))} → ${esc(sym(p.dst))}</td><td>${fmtUsd(p.fifoUsd)} FIFO · ${fmtUsd(p.prorataUsd)} pro-rata</td></tr>`).join("")}</table>`;
 }
@@ -367,7 +390,9 @@ $("#share").addEventListener("click", () => {
   x.font = "400 26px Archivo, sans-serif"; x.fillStyle = "#44606d"; x.fillText(`Where Solana's exit money went · ${dayLabel(DAY.day)}`, 260, 80);
   x.fillStyle = "#17818a"; x.font = "700 200px Archivo, sans-serif"; x.fillText(pct(DAY.rates.retention), 56, 430);
   x.fillStyle = "#102a3a"; x.font = "500 40px Literata, Georgia, serif";
-  wrap(x, `of the ${fmtUsd(DAY.coverage.exitUsdWeighted)} that left long-tail tokens was back in long-tail tokens within 24 hours.`, 60, 500, 1080, 50);
+  wrap(x, showDollars()
+    ? `of the ${fmtUsd(DAY.coverage.exitUsdWeighted)} non-bot sellers took out of long-tail tokens was back in long-tail tokens within 24 hours.`
+    : "of the money non-bot sellers took out of long-tail tokens was back in long-tail tokens within 24 hours.", 60, 500, 1080, 50);
   x.font = "400 22px Archivo, sans-serif"; x.fillStyle = "#44606d";
   x.fillText(`Median reload ${mins(DAY.reload.medianMinutes)} · ${pct(DAY.rates.byClass.stock, 1)} into tokenized stocks · ${DAY.coverage.wallets} wallets followed${DAY.final ? "" : " · provisional"}`, 60, 620);
   x.textAlign = "right"; x.fillText("Data: CoinGecko API", 1140, 620);
