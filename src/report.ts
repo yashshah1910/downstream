@@ -48,7 +48,9 @@ export function writeNote(s: DaySnapshot, prev?: { retention: number } | null): 
     ? `Non-bot sellers took **${usd(c.exitUsdWeighted)}** out of long-tail Solana tokens. Within 24 hours, **${pct(r.retention)}** of it was back in long-tail tokens${ci}.${delta}`
     : `Within 24 hours, **${pct(r.retention)}** of the money non-bot sellers took out of long-tail Solana tokens was back in long-tail tokens${ci}.${delta}`);
   lines.push("");
-  lines.push(`- Matching sales to buys oldest-first or newest-first gives ${pct(range[0])}–${pct(range[1])}.`);
+  lines.push(range[1] - range[0] < 0.005
+    ? `- Matching sales to buys oldest-first or newest-first gives the same ${pct(range[0])}.`
+    : `- Matching sales to buys oldest-first or newest-first gives ${pct(range[0])}–${pct(range[1])}.`);
   lines.push(`- Into any token: ${pct(r.redeployed)}. Majors ${pct(r.byClass.major)}, tokenized stocks and gold ${pct(r.byClass.stock, 1)}, liquid staking ${pct(r.byClass.lst, 1)}.`);
   lines.push(`- Not redeployed onchain within 24 hours: ${pct(r.notRedeployed)}.`);
   lines.push(`- Median time from a sale to the next long-tail buy: ${mins(s.reload.medianMinutes)}. Within one hour, ${pct(r.byLag.find((l) => l.within === "1h")?.retention ?? 0)} was already back.`);

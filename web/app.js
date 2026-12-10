@@ -25,7 +25,7 @@ let IDX = null, DAY = null, DUP_SYMBOLS = new Set();
 const sym = (a) => {
   const s = DAY?.tokens?.[a]?.symbol;
   if (!s) return `${a.slice(0, 4)}…${a.slice(-4)}`;
-  return DUP_SYMBOLS.has(s.toLowerCase()) ? `${s} (…${a.slice(-4)})` : s;
+  return DUP_SYMBOLS.has(s.toLowerCase()) ? `${s} (${a.slice(0, 4)}…)` : s;
 };
 const showDollars = () => (DAY.sampling?.followRate ?? 0) >= 0.9;
 const tokLink = (a) => `<a class="tok" href="https://solscan.io/token/${esc(a)}" target="_blank" rel="noopener" title="${esc(DAY?.tokens?.[a]?.name || a)}">${esc(sym(a))}</a>`;
@@ -87,15 +87,14 @@ async function load(day) {
 
 function renderLede() {
   const r = DAY.rates, c = DAY.coverage;
-  const when = DAY.final ? "within 24 hours" : "so far, within 24 hours";
   $("#lede").textContent = showDollars()
-    ? `On ${dayLabel(DAY.day)}, non-bot sellers took ${fmtUsd(c.exitUsdWeighted)} out of Solana's long-tail tokens. ${when[0].toUpperCase() + when.slice(1)}, ${pct(r.retention)} of it was back in long-tail tokens.`
-    : `On ${dayLabel(DAY.day)}, ${pct(r.retention)} of the money non-bot sellers took out of Solana's long-tail tokens was back in long-tail tokens ${when}.`;
+    ? `On ${dayLabel(DAY.day)}, non-bot sellers took ${fmtUsd(c.exitUsdWeighted)} out of Solana's long-tail tokens. Within 24 hours, ${pct(r.retention)} of it was back in long-tail tokens.`
+    : `On ${dayLabel(DAY.day)}, ${pct(r.retention)} of the money non-bot sellers took out of Solana's long-tail tokens was back in long-tail tokens within 24 hours.`;
   const ci = r.retentionCI ? `95% interval ${pct(r.retentionCI[0])}–${pct(r.retentionCI[1])}` : "";
   const range = DAY.sensitivity?.retentionRange;
   const t = DAY.tape, smp = DAY.sampling;
   $("#lede-sub").textContent =
-    `Retention: ${[ci, range ? `${pct(range[0])}–${pct(range[1])} whether sales are matched to buys oldest- or newest-first` : ""].filter(Boolean).join("; ")}. ` +
+    `Retention: ${[ci, range ? (range[1] - range[0] < 0.005 ? "the same whether sales are matched to buys oldest- or newest-first" : `${pct(range[0])}–${pct(range[1])} depending on whether sales are matched to buys oldest- or newest-first`) : ""].filter(Boolean).join("; ")}. ` +
     `${pct(r.redeployed)} went into any token, ${pct(r.byClass.major)} into majors and ${pct(r.byClass.stock, 1)} into tokenized stocks; ` +
     `${pct(r.notRedeployed)} was not redeployed onchain. Median reload time: ${mins(DAY.reload.medianMinutes)}. ` +
     `Bots and market makers, ${pct(t.exitUsd ? t.botExitUsd / t.exitUsd : 0)} of exit dollars on the tape, are set aside. ` +
