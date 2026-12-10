@@ -61,19 +61,12 @@ export const api = {
     onchain<Doc<any>>(`/networks/${NET}/pools`, { page, sort: "h24_volume_usd_desc", include: "base_token,quote_token,dex" }),
   trendingPools: (page: number) =>
     onchain<Doc<any>>(`/networks/${NET}/trending_pools`, { page, include: "base_token,quote_token,dex" }),
-  newPools: (page: number) => onchain<Doc<any>>(`/networks/${NET}/new_pools`, { page, include: "base_token,quote_token,dex" }),
   poolTrades: (pool: string, minUsd: number) =>
     onchain<Doc<TradeAttrs>>(`/networks/${NET}/pools/${pool}/trades`, { trade_volume_in_usd_greater_than: minUsd }),
   tokensMulti: (addrs: string[]) => onchain<Doc<any>>(`/networks/${NET}/tokens/multi/${addrs.join(",")}`),
-  tokenInfo: (addr: string) => onchain<{ data: Resource<any> }>(`/networks/${NET}/tokens/${addr}/info`),
   // Analyst-plan endpoints (Pro key only)
   walletTrades: (wallet: string, from: string, to: string, cursor?: string) =>
     pro<Doc<TradeAttrs>>(`/onchain/networks/${NET}/wallets/${wallet}/trades`, { from, to, per_page: 300, cursor }),
-  tokenTradesRange: (token: string, from: string, to: string, cursor?: string) =>
-    pro<Doc<TradeAttrs>>(`/onchain/networks/${NET}/tokens/${token}/trades/range`, { from, to, cursor }),
   poolTradesRange: (pool: string, from: string, to: string, minUsd: number, cursor?: string) =>
     pro<Doc<TradeAttrs>>(`/onchain/networks/${NET}/pools/${pool}/trades/range`, { from, to, trade_volume_in_usd_greater_than: minUsd, per_page: 300, cursor }),
-  topTraders: (token: string) =>
-    pro<any>(`/onchain/networks/${NET}/tokens/${token}/top_traders`, { traders: 50, sort: "total_sell_usd_desc", include_address_label: true }),
-  megafilter: (params: Record<string, string | number | boolean>) => pro<Doc<any>>(`/onchain/pools/megafilter`, params),
 };

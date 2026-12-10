@@ -88,7 +88,7 @@ CoinGecko onchain data drives the whole product. Every number on the dashboard c
 | `GET /onchain/networks/solana/pools/{pool}/trades/range` | The gap-free pool tape: every trade of $25 or more, cursor-paged, plus backfill of past days |
 | `GET /onchain/networks/solana/wallets/{address}/trades` (Analyst) | The core dataset: each sampled seller's complete trade history in the follow-up window, and the "your flow" lookup |
 | `GET /onchain/networks/solana/tokens/multi/{addresses}` | Symbols, names and FDV for destination tokens (majors are tokens with FDV of $1B or more) |
-| `GET /coins/categories/list`, `GET /coins/markets?category=…`, `GET /coins/list?include_platform=true` | Tokenized stocks and gold: Solana mints of coins in CoinGecko's xStocks, Ondo, PreStocks, Remora, bStocks and tokenized-stock categories |
+| `GET /coins/markets?category=…` (category ids fixed in `src/rwa.ts`), `GET /coins/markets?order=market_cap_desc`, `GET /coins/list?include_platform=true` | Tokenized stocks and gold: Solana mints of coins in CoinGecko's xStocks, Ondo, PreStocks, Remora, bStocks and tokenized-stock categories; stablecoins; and the Solana mints of $1B+ coins (majors, bridged ZEC included) |
 | `GET /onchain/networks/solana/pools/{pool}/trades` | Keyless mode: the public GeckoTerminal tape |
 
 Fields used: `tx_from_address`, `kind`, `from_token_address`, `to_token_address`, `volume_in_usd`, `from/to_token_amount`, `pool_dex` (which launchpad), `block_timestamp`, `tx_hash` and `is_anomalous`.
@@ -100,6 +100,8 @@ On day 1 we checked that wallet trades return the same trade IDs as the pool tap
 - **The dataset is Solana onchain swap behaviour.** Every flow on the dashboard links to its two Solana transaction signatures on Solscan.
 - **Onchain verification.** Each build re-fetches 50 edges, drawn reproducibly in proportion to their dollars, with `getTransaction` from a Solana RPC. It checks that the trader signed both transactions, that the sold token left the signer set in the sale and the bought token arrived in the purchase, and that both balance changes match the token amounts CoinGecko reported (within 2%). This confirms the trades themselves; that the sale's proceeds paid for the buy is the method's assumption. The dashboard shows the result (for example "47 of 50 sampled trades confirmed onchain") and lists each failure with its reason.
 - **Wallet connection (read-only).** "Your flow" can fill in the address from Phantom, Solflare or any injected Solana wallet. Nothing is signed.
+
+**Wallet addresses.** The snapshots name the wallets behind sampled trades, with links to their transactions. These are public onchain addresses, already visible on any explorer; Downstream adds no identity to them and stores no personal data. The "Your wallet" lookup runs on request; its result is cached in memory for a few minutes and never written to disk.
 
 ## Demo script (3 minutes)
 
