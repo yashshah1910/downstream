@@ -7,7 +7,7 @@ const CLASS_LABEL = {
   stock: "Tokenized stocks & gold", lst: "Liquid staking (JitoSOL…)", transit: "Parked in a pool's quote asset", none: "Not redeployed onchain",
 };
 
-const fmtUsd = (v) => {
+const fmtUsdExact = (v) => {
   if (v == null || !isFinite(v)) return "–";
   const a = Math.abs(v);
   if (a >= 1e9) return `$${(v / 1e9).toFixed(2)}B`;
@@ -15,6 +15,8 @@ const fmtUsd = (v) => {
   if (a >= 1e3) return `$${(v / 1e3).toFixed(a >= 1e4 ? 0 : 1)}k`;
   return `$${v.toFixed(0)}`;
 };
+/** Weighted dollar figures: marked "~" while under 90% of sampled sellers are examined. */
+const fmtUsd = (v) => (DAY && v != null && isFinite(v) && (DAY.sampling?.followRate ?? 0) < 0.9 ? "~" : "") + fmtUsdExact(v);
 const pct = (v, d = 0) => (v == null || !isFinite(v) ? "–" : `${(v * 100).toFixed(d)}%`);
 const mins = (m) => (m == null ? "–" : m < 1 ? "under a minute" : m < 90 ? `${Math.round(m)} min` : `${(m / 60).toFixed(1)} h`);
 const dayLabel = (d) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
@@ -106,8 +108,8 @@ function renderLede() {
   const seenTo = DAY.observedThrough ? new Date(DAY.observedThrough * 1000).toISOString().slice(11, 16) : null;
   const within = horizon();
   $("#lede").textContent = showDollars()
-    ? `On ${dayLabel(DAY.day)}, non-bot sellers took ${fmtUsd(c.exitUsdWeighted)} out of Solana's long-tail tokens. ${within[0].toUpperCase() + within.slice(1)}, ${pct(r.retention)} of it was back in long-tail tokens.`
-    : `On ${dayLabel(DAY.day)}, ${pct(r.retention)} of the money non-bot sellers took out of Solana's long-tail tokens was back in long-tail tokens ${within}.`;
+    ? `On ${dayLabel(DAY.day)}, non-bot sellers took ${fmtUsd(c.exitUsdWeighted)} out of Solana's long-tail tokens. ${within[0].toUpperCase() + within.slice(1)}, ${pct(r.retention)} of it was back in long-tail tokens; ${pct(r.byClass.longtail)} in a different one.`
+    : `On ${dayLabel(DAY.day)}, ${pct(r.retention)} of the money non-bot sellers took out of Solana's long-tail tokens was back in long-tail tokens ${within}; ${pct(r.byClass.longtail)} in a different one.`;
   const cuts = (DAY.sensitivity?.botCutoffs ?? []).map((b) => b.retention);
   const ci = r.retentionCI ? ` (95% interval ${pct(r.retentionCI[0])}–${pct(r.retentionCI[1])} from sampling${cuts.length > 1 ? `; ${pct(Math.min(...cuts))}–${pct(Math.max(...cuts))} across bot rules` : ""})` : "";
   const t = DAY.tape, smp = DAY.sampling;
@@ -118,7 +120,7 @@ function renderLede() {
     `Bots and market makers, ${pct(t.exitUsd ? t.botExitUsd / t.exitUsd : 0)} of exit dollars on the tape, are set aside. ` +
     `${examined.toLocaleString()}${smp?.sampled ? ` of ${smp.sampled.toLocaleString()}` : ""} sampled sellers examined (${(smp?.followed ?? c.wallets).toLocaleString()} people followed, ${(smp?.bots ?? 0).toLocaleString()} found to be bots).` +
     sourceNote() +
-    (showDollars() ? "" : " Dollar figures are estimates until 90% are followed.") +
+    (showDollars() ? "" : " Dollar figures are estimates (marked ~) until 90% are examined.") +
     (DAY.final ? "" : ` Provisional: measured over exits followed for at least ${(r.horizonHours ?? 24) === 1 ? "an hour" : `${r.horizonHours ?? 24} hours`} (${pct(r.horizonCoverage ?? 0)} of exit dollars), trades seen to ${seenTo ?? "now"} UTC. The 24-hour figure comes when the window closes.`);
   const v = DAY.verification;
   $("#verified").innerHTML = v && v.checked
@@ -416,7 +418,7 @@ $("#wallet-form").addEventListener("submit", async (e) => {
       <div><div class="k">Back into long-tail tokens</div><div class="v">${pct(w.retention)}</div><div class="c">crowd ${pct(crowd.retention)}</div></div>
       <div><div class="k">Median reload</div><div class="v">${mins(w.medianReloadMin)}</div><div class="c">crowd ${mins(crowdReload)}</div></div>
       <div><div class="k">Not redeployed onchain</div><div class="v">${pct(Math.max(0, 1 - w.redeployed - (w.parked ?? 0)))}</div><div class="c">crowd ${pct(crowd.notRedeployed)}</div></div>
-    </div><p>Both read at 24 hours after each sale; the crowd is ${day24 ? dayLabel(day24.day) : dayLabel(DAY.day)}. ${w.exits} exits worth ${fmtUsd(w.exitUsd)} in the last 7 days${w.recentExits ? ` (${w.recentExits} more from the last 24 hours wait for their window to close)` : ""}${w.truncated ? " (very active wallet: only the most recent 1,500 trades were read)" : ""}. Biggest destinations: ${w.topDestinations.map((d) => `<a href="https://solscan.io/token/${esc(d.token)}" target="_blank" rel="noopener">${esc(d.symbol || d.token.slice(0, 6))}</a> ${fmtUsd(d.usd)}`).join(", ") || "none"}.</p>`;
+    </div><p>Both read at 24 hours after each sale; the crowd is ${day24 ? dayLabel(day24.day) : dayLabel(DAY.day)}. ${w.exits} exits worth ${fmtUsdExact(w.exitUsd)} in the last 7 days${w.recentExits ? ` (${w.recentExits} more from the last 24 hours wait for their window to close)` : ""}${w.truncated ? " (very active wallet: only the most recent 1,500 trades were read)" : ""}. Biggest destinations: ${w.topDestinations.map((d) => `<a href="https://solscan.io/token/${esc(d.token)}" target="_blank" rel="noopener">${esc(d.symbol || d.token.slice(0, 6))}</a> ${fmtUsdExact(d.usd)}`).join(", ") || "none"}.</p>`;
   } catch (err) {
     out.innerHTML = `<p class="err">${esc(err.message)}</p>`;
   }

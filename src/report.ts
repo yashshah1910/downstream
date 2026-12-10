@@ -52,7 +52,7 @@ export function writeNote(s: DaySnapshot, prev?: { retention: number; horizonHou
   lines.push("");
   lines.push(showDollars(s)
     ? `Non-bot sellers took **${usd(c.exitUsdWeighted)}** out of long-tail Solana tokens. ${within}, **${pct(r.retention)}** of it was back in long-tail tokens${ci}${horizonNote}.${delta}`
-    : `${within}, **${pct(r.retention)}** of the money non-bot sellers took out of long-tail Solana tokens was back in long-tail tokens${ci}${horizonNote}.${delta}`);
+    : `${within}, **${pct(r.retention)}** of the money non-bot sellers took out of long-tail Solana tokens was back in long-tail tokens${ci}${horizonNote}; **${pct(r.byClass.longtail)}** in a different one.${delta}`);
   lines.push("");
   if (s.final) lines.push(range[1] - range[0] < 0.005
     ? `- Matching sales to buys oldest-first or newest-first gives the same ${pct(range[0])}.`

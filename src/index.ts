@@ -107,7 +107,7 @@ export function destClass(src: string, dst: string, meta: IndexOptions["meta"]):
   return c === "quote" ? "lst" : c; // quote cannot be a destination (attribution only emits token buys)
 }
 
-interface ExitRec { wallet: string; w: number; stratum: number; lot: Lot; edges: Edge[]; heldUsd: number; dayTrades: number; complete: boolean; observedSec: number; pnl: number | null; }
+interface ExitRec { wallet: string; w: number; stratum: number; lot: Lot; edges: Edge[]; heldUsd: number; dayTrades: number; soldKnown: boolean; complete: boolean; observedSec: number; pnl: number | null; }
 
 /** Units of `token` a transaction gave up, net, across all its legs (a sale split over several pools). */
 export function soldAmount(swaps: Swap[], tx: string, token: string): number | null {
@@ -164,6 +164,7 @@ export function computeDayIndex(wallets: WalletInput[], opts: IndexOptions): Day
         heldUsd: (byLot.get(lot.idx) ?? []).filter((e) => e.held).reduce((a, e) => a + e.usd, 0),
         complete: wi.observedUntil >= lot.ts + windowSec,
         observedSec: Math.max(0, Math.min(windowSec, wi.observedUntil - lot.ts)),
+        soldKnown: soldAmount(wi.swaps, lot.tx, lot.token) !== null,
         pnl: roundTripPnl(wi.swaps, lot.token, lot.ts, lot.usd, soldAmount(wi.swaps, lot.tx, lot.token)),
       });
     }
@@ -406,7 +407,8 @@ export function computeDayIndex(wallets: WalletInput[], opts: IndexOptions): Day
     winnersLosers: [
       group("Sold at a profit", (x) => x.pnl !== null && x.pnl > 0),
       group("Sold at a loss", (x) => x.pnl !== null && x.pnl <= 0),
-      group("Bought before the window", (x) => x.pnl === null),
+      // Sales whose token amount CoinGecko did not report can't be priced against a cost: left out here.
+      group("Bought before the window", (x) => x.pnl === null && x.soldKnown),
     ],
     byActivity: ACTIVITY_BANDS.map(([name, lo, hi]) => group(name, (x) => Math.max(1, x.dayTrades) >= lo && x.dayTrades <= hi)),
     sources,
