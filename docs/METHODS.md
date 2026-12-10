@@ -57,6 +57,7 @@ Destinations are classed in `src/tokens.ts` and `src/rwa.ts`:
 - **Majors**: a fixed list (JUP, JTO, PYTH, RAY, BONK, WIF, WBTC, cbBTC, PUMP and others) plus any token with FDV of $1B or more.
 - **Tokenized stocks & gold**: Solana mints of coins in CoinGecko's own categories: `tokenized-stock`, `xstocks-ecosystem`, `bstocks-ecosystem`, `prestocks-ecosystem`, `ondo-tokenized-assets`, `remora-markets-tokenized-rstocks`, `tokenized-pre-ipo-stocks`, `openstock-ecosystem` and `commodity-backed-stablecoin`. These are mapped through `/coins/markets?category=` and `/coins/list?include_platform=true`; about 640 mints.
 - **LSTs**: JitoSOL, mSOL, bSOL, JupSOL, INF and others.
+- **Money** (never a destination): SOL, USDC, USDT and the other listed quote stablecoins, plus every Solana mint of a coin in CoinGecko's `stablecoins` category (gold-backed coins stay under tokenized assets). Selling a memecoin for a stablecoin such as CASH is an exit, not a purchase.
 
 Only exits of **long-tail** tokens made during day D count. With *w* = 1/p:
 
@@ -78,6 +79,7 @@ Only exits of **long-tail** tokens made during day D count. With *w* = 1/p:
 - **Trades under $25**, and trades CoinGecko flags as anomalous (`is_anomalous`), are excluded.
 - **Automated wallets** are excluded (see §2) and reported separately.
 - **The tape only sees the monitored pools.** Sellers of tokens outside the top ~160 pools are not in the frame. Their *destinations*, though, are fully observed, because the wallet follow-up covers every pool.
+- **Hops through pools CoinGecko does not index.** A swap A → B whose B → SOL leg ran through an unindexed pool in the same transaction looks like a purchase of B. Onchain verification catches these: on 10 Dec, 2 of 50 sampled edges were of this kind (and one was a swap into the CASH stablecoin, since reclassified as money). So roughly 4–6% of edges may be routing artefacts.
 - **Wallet identity** is the transaction signer. Proceeds sent to a second wallet look like an exit with no redeployment.
 - **Provisional days**: until 24 hours after a day ends, some exits have an incomplete window. The dashboard says what share of exit dollars is complete and labels the day *provisional*.
 

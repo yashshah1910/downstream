@@ -159,3 +159,12 @@ test("a full first page covering a few hours of the window projects a bot", asyn
   assert.ok(projectedRows(300, 30 * 3600, 48 * 3600) < 2 * BOT_ROWS); // 300 in 30h: an active human
   assert.equal(projectedRows(120, 600, 48 * 3600), 120); // not a full page: no projection
 });
+
+test("a coin in CoinGecko's stablecoins category is money, not a destination", () => {
+  const metaStable = (a: string) => (a === "CASHx" ? { isStable: true } : undefined);
+  // sell MEME1 for CASH, then buy MEME2 with CASH: one exit, redeployed into MEME2
+  const ws = [wallet("w", 1, [sw(0, "MEME1", "CASHx", 100), sw(600, "CASHx", "MEME2", 100)])];
+  const r = computeDayIndex(ws, { dayStart: D0, meta: metaStable, bootstrap: 0 });
+  close(r.rates.byClass.longtail, 1);
+  assert.equal(r.coverage.exits, 1);
+});

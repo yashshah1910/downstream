@@ -6,7 +6,7 @@ import { api } from "./onchain.ts";
 import { insertTrades } from "./collect.ts";
 import { RateLimiter } from "./http.ts";
 import { config } from "./config.ts";
-import { classify, QUOTE } from "./tokens.ts";
+import { classify } from "./tokens.ts";
 import { isSampled } from "./sample.ts";
 import { DAY, dayStart, isoMinute } from "./days.ts";
 
@@ -16,10 +16,10 @@ export const BOT_ROWS = 900;
 export const BOT_TAPE_TRADES = 150;
 const followLimiter = new RateLimiter(config.followRpm);
 
-export function tokenMetaMap(db: Db): Map<string, { symbol: string | null; name: string | null; fdvUsd: number | null; isStock: boolean }> {
+export function tokenMetaMap(db: Db): Map<string, { symbol: string | null; name: string | null; fdvUsd: number | null; isStock: boolean; isStable: boolean }> {
   const m = new Map();
   for (const r of db.prepare("SELECT address, symbol, name, fdv_usd, class FROM tokens").all() as any[])
-    m.set(r.address, { symbol: r.symbol, name: r.name, fdvUsd: r.fdv_usd, isStock: r.class === "stock" });
+    m.set(r.address, { symbol: r.symbol, name: r.name, fdvUsd: r.fdv_usd, isStock: r.class === "stock", isStable: r.class === "stable" });
   return m;
 }
 
@@ -38,7 +38,6 @@ export function tapeSellers(db: Db, day: string): Map<string, number> {
     WHERE source='pool' AND ts >= ? AND ts < ? AND anomalous=0 GROUP BY wallet, from_token`).all(d0, d0 + DAY) as any[];
   const out = new Map<string, number>();
   for (const r of rows) {
-    if (QUOTE[r.from_token]) continue;
     if (classify(r.from_token, meta.get(r.from_token) ?? undefined) !== "longtail") continue;
     out.set(r.wallet, (out.get(r.wallet) ?? 0) + r.usd);
   }

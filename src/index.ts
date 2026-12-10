@@ -2,13 +2,12 @@
 // Pure with respect to its inputs (a list of followed wallets with weights and their trades),
 // so it is unit-tested on fixtures; `buildDay` in build.ts feeds it from SQLite.
 import { attribute, type Edge, type Lot, type Swap, type Method } from "./attribution.ts";
-import { classify, LAUNCHPAD_DEX, launchpadFromMint, QUOTE, type TokenClass, type TokenMeta } from "./tokens.ts";
+import { classify, LAUNCHPAD_DEX, launchpadFromMint, type TokenClass, type TokenMeta } from "./tokens.ts";
 import { bootstrapRatio, weightedMedian } from "./stats.ts";
 
 export const DAY = 86_400;
 /** Magnets, feeders and pairs need this many distinct followed wallets: one wallet's trade is an anecdote. */
 export const MIN_WALLETS = 3;
-const isMoney = (t: string) => Boolean(QUOTE[t]);
 
 export interface WalletInput {
   wallet: string;
@@ -105,6 +104,7 @@ export function roundTripPnl(swaps: Swap[], token: string, sellTs: number, sellU
 }
 
 export function computeDayIndex(wallets: WalletInput[], opts: IndexOptions): DayIndex {
+  const isMoney = (t: string) => classify(t, opts.meta(t)) === "quote"; // SOL and stablecoins
   const isTransit = (t: string) => { const c = classify(t, opts.meta(t)); return c === "major" || c === "lst"; };
   const windowSec = opts.windowSec ?? DAY;
   const d0 = opts.dayStart;

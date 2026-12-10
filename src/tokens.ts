@@ -81,6 +81,8 @@ export interface TokenMeta {
   name?: string | null;
   fdvUsd?: number | null;
   isStock?: boolean;
+  /** In CoinGecko's stablecoins category: counts as money, like USDC. */
+  isStable?: boolean;
 }
 
 /** FDV above which an unlisted token is treated as a major rather than long tail. */
@@ -91,6 +93,7 @@ const STOCK_NAME = /\b(xstock|tokenized stock|backed|ondo global markets)\b/i;
 
 export function classify(addr: string, meta?: TokenMeta): TokenClass {
   if (QUOTE[addr]) return "quote";
+  if (meta?.isStable && !meta.isStock) return "quote";
   if (LST[addr]) return "lst";
   if (MAJOR[addr]) return "major";
   if (meta?.isStock) return "stock";

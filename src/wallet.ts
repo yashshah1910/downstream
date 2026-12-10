@@ -1,7 +1,7 @@
 // "Your flow": the same attribution run on one wallet's last 7 days, compared with the crowd.
 import { api } from "./onchain.ts";
 import { attribute, type Swap } from "./attribution.ts";
-import { classify, QUOTE } from "./tokens.ts";
+import { classify } from "./tokens.ts";
 import { weightedMedian } from "./stats.ts";
 import type { Db } from "./db.ts";
 import { tokenMetaMap } from "./follow.ts";
@@ -29,7 +29,7 @@ export async function walletFlow(db: Db, wallet: string): Promise<unknown> {
   } while (cursor && ++pages < 5);
   const meta = tokenMetaMap(db);
   const m = (a: string) => meta.get(a) ?? undefined;
-  const r = attribute(swaps, { isMoney: (t) => Boolean(QUOTE[t]), isTransit: (t) => ["major", "lst"].includes(classify(t, m(t))) });
+  const r = attribute(swaps, { isMoney: (t) => classify(t, m(t)) === "quote", isTransit: (t) => ["major", "lst"].includes(classify(t, m(t))) });
   const lots = r.lots.filter((l) => classify(l.token, m(l.token)) === "longtail");
   const lotIdx = new Set(lots.map((l) => l.idx));
   const edges = r.edges.filter((e) => lotIdx.has(e.lot));
