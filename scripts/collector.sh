@@ -1,6 +1,7 @@
 #!/bin/sh
 # Start, stop or check the background collector (pool tape + wallet follow-ups).
 # On macOS it runs under `caffeinate -i` so the machine does not idle-sleep while collecting.
+# Stop only touches this checkout's collector: the pid in data/collector.pid and its child process.
 cd "$(dirname "$0")/.." || exit 1
 PIDFILE=data/collector.pid
 LOG=data/logs/collector.log
@@ -13,7 +14,7 @@ case "$1" in
     else nohup node --no-warnings src/cli.ts loop >> "$LOG" 2>&1 & fi
     echo $! > "$PIDFILE"; echo "collector started (pid $!), log: $LOG" ;;
   stop)
-    if running; then kill "$(cat "$PIDFILE")" && pkill -f "src/cli.ts loop"; rm -f "$PIDFILE"; echo "collector stopped"; else echo "collector not running"; fi ;;
+    if running; then pid="$(cat "$PIDFILE")"; pkill -P "$pid" 2>/dev/null; kill "$pid"; rm -f "$PIDFILE"; echo "collector stopped"; else echo "collector not running"; fi ;;
   status)
     if running; then echo "collector running (pid $(cat "$PIDFILE"))"; else echo "collector not running"; fi
     tail -n 5 "$LOG" 2>/dev/null ;;
