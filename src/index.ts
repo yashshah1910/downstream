@@ -350,8 +350,9 @@ export function computeDayIndex(wallets: WalletInput[], opts: IndexOptions): Day
 
   // Evidence sample, drawn with probability proportional to weighted dollars (Efraimidis–Spirakis keys
   // ln(u)/size with a stable pseudo-random u per edge), so the share confirmed estimates a dollar-weighted rate.
+  // Drawn from the flows the headline counts: exits observed for the horizon, edges within it (holds are not flows).
   const all: (DayIndex["evidence"][number] & { key: number })[] = [];
-  for (const x of exits) for (const e of x.edges) {
+  for (const x of vx) for (const e of x.edges) {
     if (e.usd < 1) continue;
     const u = (hash32(`${e.sellTx}|${e.buyTx}|${e.dst}`) + 0.5) / 2 ** 32;
     all.push({ wallet: x.wallet, src: e.src, dst: e.dst, usd: e.usd, lagMin: e.lag / 60, sellTx: e.sellTx, buyTx: e.buyTx, key: Math.log(u) / (x.w * e.usd) });
