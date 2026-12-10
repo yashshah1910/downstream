@@ -2,7 +2,7 @@
 //
 // For one wallet, trades are walked in time order:
 //   - selling token A for money (SOL or a USD stablecoin) opens a "lot": $X of A-proceeds at time t;
-//   - buying token B with money consumes open lots, oldest first (FIFO) or proportionally (pro-rata),
+//   - buying token B with money consumes open lots, oldest first (FIFO), newest first (LIFO) or proportionally,
 //     creating edges A -> B with a USD amount and a lag;
 //   - a direct A -> B swap is an edge on its own (lag 0);
 //   - money -> money swaps (SOL <-> USDC) change nothing: proceeds stay tagged;
@@ -51,7 +51,11 @@ export interface Edge {
   lot: number; // index into AttributionResult.lots
 }
 
-export type Method = "fifo" | "prorata";
+/**
+ * Which open proceeds a buy spends: oldest first (FIFO, the headline), newest first (LIFO) or all open
+ * proceeds in proportion (pro-rata). FIFO and LIFO bracket how much of a day's exits a later buy is credited to.
+ */
+export type Method = "fifo" | "lifo" | "prorata";
 
 export interface AttributionOptions {
   isMoney: (token: string) => boolean;
@@ -74,8 +78,13 @@ export interface AttributionResult {
 const DAY = 86_400;
 const EPS = 1e-9;
 
-/** Share of a token's gross flow in one transaction below which its net flow counts as zero (routing hop). */
+/** Share of a token's gross USD flow in one transaction below which its net flow counts as zero (routing hop). */
 const HOP_TOLERANCE = 0.1;
+/**
+ * The same test on exact token amounts, used whenever every leg carries them. Each pool prices a token on
+ * its own, so USD values of the two legs of a hop can differ by more than 10%; token amounts cannot.
+ */
+const HOP_TOLERANCE_AMT = 0.02;
 
 /**
  * Collapses each transaction to what the wallet actually gave up and got. A routed swap
@@ -94,19 +103,27 @@ export function netTransactions(swaps: Swap[], isMoney: (t: string) => boolean):
   let arbTxs = 0;
   for (const [tx, group] of byTx) {
     if (group.length === 1) { legs.push(group[0]); continue; }
-    const flow = new Map<string, { inUsd: number; outUsd: number; inAmt: number; outAmt: number; dex: string | null }>();
-    const f = (t: string) => { let x = flow.get(t); if (!x) { x = { inUsd: 0, outUsd: 0, inAmt: 0, outAmt: 0, dex: null }; flow.set(t, x); } return x; };
+    const flow = new Map<string, { inUsd: number; outUsd: number; inAmt: number; outAmt: number; amts: boolean; dex: string | null }>();
+    const f = (t: string) => { let x = flow.get(t); if (!x) { x = { inUsd: 0, outUsd: 0, inAmt: 0, outAmt: 0, amts: true, dex: null }; flow.set(t, x); } return x; };
     for (const s of group) {
-      const o = f(s.from); o.outUsd += s.usd; o.outAmt += s.fromAmt ?? 0; o.dex ??= s.dex ?? null;
-      const i = f(s.to); i.inUsd += s.usd; i.inAmt += s.toAmt ?? 0; i.dex ??= s.dex ?? null;
+      const o = f(s.from); o.outUsd += s.usd; o.outAmt += s.fromAmt ?? 0; o.amts &&= (s.fromAmt ?? 0) > 0; o.dex ??= s.dex ?? null;
+      const i = f(s.to); i.inUsd += s.usd; i.inAmt += s.toAmt ?? 0; i.amts &&= (s.toAmt ?? 0) > 0; i.dex ??= s.dex ?? null;
     }
     const sent: { t: string; usd: number; amt: number; dex: string | null }[] = [];
     const got: { t: string; usd: number; amt: number; dex: string | null }[] = [];
     let hops = 0;
     for (const [t, x] of flow) {
-      const net = x.inUsd - x.outUsd;
-      const gross = Math.max(x.inUsd, x.outUsd);
-      if (x.inUsd > 0 && x.outUsd > 0 && Math.abs(net) <= HOP_TOLERANCE * gross) { if (!isMoney(t)) hops++; continue; }
+      const both = x.inUsd > 0 && x.outUsd > 0;
+      let net: number;
+      if (both && x.amts) {
+        // Net on token amounts, valued at the transaction's average price for this token.
+        const netAmt = x.inAmt - x.outAmt;
+        if (Math.abs(netAmt) <= HOP_TOLERANCE_AMT * Math.max(x.inAmt, x.outAmt)) { if (!isMoney(t)) hops++; continue; }
+        net = netAmt * ((x.inUsd + x.outUsd) / (x.inAmt + x.outAmt));
+      } else {
+        net = x.inUsd - x.outUsd;
+        if (both && Math.abs(net) <= HOP_TOLERANCE * Math.max(x.inUsd, x.outUsd)) { if (!isMoney(t)) hops++; continue; }
+      }
       if (isMoney(t)) continue;
       if (net < 0) sent.push({ t, usd: -net, amt: Math.max(0, x.outAmt - x.inAmt), dex: x.dex });
       else got.push({ t, usd: net, amt: Math.max(0, x.inAmt - x.outAmt), dex: x.dex });
@@ -184,6 +201,13 @@ export function attribute(swaps: Swap[], opts: AttributionOptions): AttributionR
   const edges: Edge[] = [];
   let freshBuysUsd = 0;
 
+  /** Open lots stay in exit-time order, so FIFO and LIFO mean what they say even after parked proceeds return. */
+  const reopen = (lot: Lot) => {
+    if (open.includes(lot)) return;
+    let i = open.length;
+    while (i > 0 && open[i - 1].ts > lot.ts) i--;
+    open.splice(i, 0, lot);
+  };
   const expire = (now: number) => {
     for (let i = open.length - 1; i >= 0; i--) if (now - open[i].ts > windowSec || open[i].remaining <= EPS) open.splice(i, 1);
   };
@@ -199,7 +223,7 @@ export function attribute(swaps: Swap[], opts: AttributionOptions): AttributionR
       const released = unpark(s.from, s.usd, (lot, amt) => {
         if (s.ts - lot.ts > windowSec) { edges.push(heldEdge(lot, s.from, amt)); return; } // held through the window
         lot.remaining += amt;
-        if (!open.includes(lot)) open.push(lot);
+        reopen(lot);
       });
       if (s.usd - released <= EPS) continue;
       const rest = s.usd - released;
@@ -253,8 +277,8 @@ export function attribute(swaps: Swap[], opts: AttributionOptions): AttributionR
       if (lot.firstUseLag === null) lot.firstUseLag = s.ts - lot.ts;
       edges.push({ src: lot.token, dst: s.to, usd: amt, lag: s.ts - lot.ts, sellTs: lot.ts, sellTx: lot.tx, buyTx: s.tx, srcDex: lot.dex, dstDex: s.dex ?? null, direct: false, lot: lot.idx });
     };
-    if (method === "fifo") {
-      for (const lot of open) {
+    if (method === "fifo" || method === "lifo") {
+      for (const lot of method === "fifo" ? open : [...open].reverse()) {
         if (need <= EPS) break;
         const amt = Math.min(lot.remaining, need);
         take(lot, amt);

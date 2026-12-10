@@ -44,7 +44,7 @@ Each wallet's trades are processed in time order (`src/attribution.ts`).
 7. **Money-to-money swaps** (SOL ↔ USDC) leave the tag untouched.
 8. **A lot still unspent 24 hours after the sale** is closed as *not redeployed onchain*.
 
-FIFO assumes a wallet spends its newest proceeds before older cash. This is the main assumption, and it is generous to redeployment. The pro-rata variant (each buy draws from all open lots in proportion) gives the same totals by construction. It changes only which sold token gets the credit, and the dashboard shows the top pairs under both.
+Spending proceeds before older cash is the main assumption, and it is generous to redeployment. Which open proceeds a buy spends first matters at day edges: with FIFO, a sale at 23:00 on day D, a sale at 01:00 on D+1 and a buy at 01:05 credit the buy to day D. So every day is also computed with LIFO (newest proceeds first), and the dashboard shows retention under both as a range. The pro-rata variant (each buy draws from all open lots in proportion) changes only which sold token gets the credit, and the dashboard shows the top pairs under it too.
 
 ## 5. Classes and the headline numbers
 

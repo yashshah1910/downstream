@@ -131,3 +131,37 @@ test("selling WBTC that was never parked is an ordinary exit of WBTC", () => {
   const r = attribute([sw(0, SOL, "WBTC", 50), sw(60, "WBTC", SOL, 50), sw(120, SOL, "B", 50)], { isMoney, isTransit });
   assert.deepEqual(r.edges.map((e) => [e.src, e.dst]), [["WBTC", "B"]]);
 });
+
+test("released parked proceeds rejoin the queue in exit-time order (FIFO still spends the oldest first)", () => {
+  // A parks in WBTC at t=0, C exits to SOL at t=60, the WBTC is sold at t=120: A is older, so B is funded by A.
+  const r = attribute([sw(0, "A", "WBTC", 50), sw(60, "C", SOL, 50), sw(120, "WBTC", SOL, 50), sw(180, SOL, "B", 50)], { isMoney, isTransit });
+  assert.deepEqual(r.edges.map((e) => [e.src, e.dst, e.usd]), [["A", "B", 50]]);
+});
+
+test("LIFO spends the newest proceeds first; FIFO and LIFO redeploy the same total", () => {
+  const swaps = () => [sw(0, "A", SOL, 50), sw(60, "B", SOL, 50), sw(120, SOL, "C", 70)];
+  const l = attribute(swaps(), { isMoney, method: "lifo" });
+  assert.deepEqual(l.edges.map((e) => [e.src, e.usd]), [["B", 50], ["A", 20]]);
+  const f = attribute(swaps(), { isMoney, method: "fifo" });
+  close(l.edges.reduce((a, e) => a + e.usd, 0), f.edges.reduce((a, e) => a + e.usd, 0));
+});
+
+test("a routing hop is recognised from token amounts even when the two pools price it 15% apart", () => {
+  const tx = "hop-priced-apart";
+  const legs: Swap[] = [
+    { id: "h1", ts: 0, tx, from: "A", to: "PUMP", usd: 100, fromAmt: 1000, toAmt: 5000, dex: "pumpswap" },
+    { id: "h2", ts: 0, tx, from: "PUMP", to: SOL, usd: 85, fromAmt: 5000, toAmt: 0.5, dex: "raydium" },
+  ];
+  const r = attribute(legs, { isMoney });
+  assert.deepEqual(r.lots.map((l) => l.token), ["A"], "PUMP in = PUMP out, so it is a hop, not a purchase of PUMP");
+  assert.equal(r.edges.length, 0);
+});
+
+test("without token amounts the USD test still applies", () => {
+  const tx = "hop-no-amounts";
+  const legs: Swap[] = [
+    { id: "n1", ts: 0, tx, from: "A", to: "PUMP", usd: 100, dex: "pumpswap" },
+    { id: "n2", ts: 0, tx, from: "PUMP", to: SOL, usd: 95, dex: "raydium" },
+  ];
+  assert.deepEqual(attribute(legs, { isMoney }).lots.map((l) => l.token), ["A"]);
+});
