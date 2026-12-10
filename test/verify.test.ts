@@ -25,6 +25,7 @@ test("onchain amounts must match the reported trade within 2%", () => {
 });
 
 test("a reported amount moving in a non-signer's account is found (smart-wallet setups)", () => {
-  assert.deepEqual(ownersMoving(tx, "MEME", 600, ["payer"]), ["cosigner"]);
-  assert.deepEqual(ownersMoving(tx, "MEME", 600, signers(tx)), []);
+  assert.deepEqual(ownersMoving(tx, "MEME", 600, ["payer"], -1), ["cosigner"]);
+  assert.deepEqual(ownersMoving(tx, "MEME", 600, ["payer"], 1), [], "the cosigner's balance fell, it did not rise");
+  assert.deepEqual(ownersMoving(tx, "MEME", 600, signers(tx), -1), []);
 });
