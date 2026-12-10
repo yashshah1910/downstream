@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 import type { Db } from "./db.ts";
 import { ROOT, hasProKey, config } from "./config.ts";
 import { computeDayIndex, type DayIndex, type WalletInput } from "./index.ts";
-import { tapeBots, tapeSellers, tokenMetaMap } from "./follow.ts";
+import { botTradeCount, tapeBots, tapeSellers, tokenMetaMap } from "./follow.ts";
 import { isSampled, stratumOf, STRATA } from "./sample.ts";
 import { DAY, dayStart } from "./days.ts";
 import type { Swap } from "./attribution.ts";
@@ -72,7 +72,7 @@ export function walletInputs(db: Db, day: string, botPerDay = BOT_TRADES_PER_DAY
       id: r.id, ts: r.ts, tx: r.tx, pool: r.pool, dex: r.dex, from: r.from_token, to: r.to_token, usd: r.usd,
       fromAmt: r.from_amt, toAmt: r.to_amt, anomalous: !!r.anomalous,
     }));
-    const dayTrades = swaps.reduce((a, s) => a + (s.ts < d0 + DAY ? 1 : 0), 0);
+    const dayTrades = botTradeCount(swaps, d0, d0 + DAY);
     if (dayTrades >= botThreshold(botPerDay, f.fetched_until - d0)) { botsN[h]++; followBots.push({ usd, h }); continue; }
     followed[h]++;
     inputs.push({ wallet: f.wallet, weight: 1, stratum: h, observedUntil: f.fetched_until, swaps });

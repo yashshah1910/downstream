@@ -14,6 +14,15 @@ import { DAY, dayStart, isoMinute } from "./days.ts";
 export const BOT_ROWS = 900;
 /** This many $25+ trades on the pool tape in one day already marks a wallet as automated: no need to fetch it. */
 export const BOT_TAPE_TRADES = 150;
+/** Both bot rules count transactions of at least this size (the tape's own floor), not swap legs. */
+export const MIN_BOT_TRADE_USD = 25;
+
+/** Day-D transactions of $25+ in a wallet's trades: the unit both bot rules count. */
+export function botTradeCount(swaps: { ts: number; tx: string; usd: number; anomalous?: boolean }[], from: number, to: number): number {
+  const txs = new Set<string>();
+  for (const s of swaps) if (s.ts >= from && s.ts < to && s.usd >= MIN_BOT_TRADE_USD && !s.anomalous) txs.add(s.tx);
+  return txs.size;
+}
 const followLimiter = new RateLimiter(config.followRpm);
 
 export function tokenMetaMap(db: Db): Map<string, { symbol: string | null; name: string | null; fdvUsd: number | null; isStock: boolean; isStable: boolean; isMajor: boolean }> {
@@ -23,11 +32,11 @@ export function tokenMetaMap(db: Db): Map<string, { symbol: string | null; name:
   return m;
 }
 
-/** Long-tail exits per wallet seen on the pool tape during `day`. */
+/** Wallets with BOT_TAPE_TRADES or more $25+ transactions on the pool tape during `day`. */
 export function tapeBots(db: Db, day: string): Set<string> {
   const d0 = dayStart(day);
-  const rows = db.prepare(`SELECT wallet FROM trades WHERE source='pool' AND ts >= ? AND ts < ?
-    GROUP BY wallet HAVING COUNT(*) >= ?`).all(d0, d0 + DAY, BOT_TAPE_TRADES) as any[];
+  const rows = db.prepare(`SELECT wallet FROM trades WHERE source='pool' AND ts >= ? AND ts < ? AND usd >= ? AND anomalous=0
+    GROUP BY wallet HAVING COUNT(DISTINCT tx) >= ?`).all(d0, d0 + DAY, MIN_BOT_TRADE_USD, BOT_TAPE_TRADES) as any[];
   return new Set(rows.map((r) => r.wallet));
 }
 

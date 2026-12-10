@@ -243,3 +243,15 @@ test("proceeds parked in a pool's quote asset at the horizon are in transit, not
   close(r2.rates.inTransit, 0);
   close(r2.rates.byClass.longtail, 1);
 });
+
+test("bot rules count $25+ transactions on day D, not swap legs", async () => {
+  const { botTradeCount } = await import("../src/follow.ts");
+  const legs = [
+    { ts: D0 + 10, tx: "a", usd: 100 }, { ts: D0 + 10, tx: "a", usd: 100 }, // one routed swap, two legs
+    { ts: D0 + 20, tx: "b", usd: 10 }, // under $25
+    { ts: D0 + 30, tx: "c", usd: 50, anomalous: true },
+    { ts: D0 + 25 * H, tx: "d", usd: 50 }, // the next day
+    { ts: D0 + 40, tx: "e", usd: 25 },
+  ];
+  assert.equal(botTradeCount(legs, D0, D0 + 24 * H), 2);
+});
