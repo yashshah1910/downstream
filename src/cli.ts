@@ -25,6 +25,7 @@ async function collectOnce(budgetSec: number) {
   const callsBefore = gtLimiter.calls + proLimiter.calls;
   const r = await cycle(db, budgetSec, log);
   const calls = gtLimiter.calls + proLimiter.calls - callsBefore;
+  if (r.polled === 0 && r.errors === 0) return r; // idle: nothing was due, keep the log and runs table quiet
   log(`cycle: polled=${r.polled} inserted=${r.inserted} errors=${r.errors} calls=${calls} mode=${hasProKey() ? "pro" : "keyless"}`);
   recordRun("collect", started, r.inserted, `polled=${r.polled} errors=${r.errors}`);
   return r;
@@ -41,7 +42,7 @@ async function main() {
         for (;;) {
           try {
             const r = await collectOnce(300);
-            if (r.polled === 0) await sleep(20_000);
+            if (r.polled === 0) await sleep(60_000);
           } catch (e) {
             log(`tape error: ${(e as Error).message}`);
             await sleep(60_000);
