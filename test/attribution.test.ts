@@ -194,4 +194,7 @@ test("the gap rule leaves genuine buys alone", () => {
   // a small SOL → USDC leg beside a cbBTC buy is not a gap
   r = run([sw(0, "MEME", "cbBTC", 65, "t3"), sw(0, SOL, USDC, 5, "t3")]);
   close(r.edges.filter((e) => e.dst === "cbBTC").reduce((a, e) => a + e.usd, 0), 65);
+  // a USDC → cbBTC buy with a stray $3 USDC → SOL leg: still a buy, the proceeds not lost
+  r = run([sw(0, "MEME", USDC, 100, "t4"), sw(60, USDC, "cbBTC", 95, "t5"), sw(60, USDC, SOL, 3, "t5")]);
+  close(r.edges.filter((e) => e.dst === "cbBTC").reduce((a, e) => a + e.usd, 0), 95);
 });

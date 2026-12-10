@@ -153,6 +153,14 @@ export function computeDayIndex(wallets: WalletInput[], opts: IndexOptions): Day
       arr.push(e);
       byLot.set(e.lot, arr);
     }
+    // One sale can open several lots (part swapped directly, part to SOL): each gets its share of the amount sold.
+    const txLotUsd = new Map<string, number>();
+    for (const l of res.lots) txLotUsd.set(`${l.tx}|${l.token}`, (txLotUsd.get(`${l.tx}|${l.token}`) ?? 0) + l.usd);
+    const lotAmount = (lot: Lot) => {
+      const amt = soldAmount(wi.swaps, lot.tx, lot.token);
+      const tot = txLotUsd.get(`${lot.tx}|${lot.token}`) ?? lot.usd;
+      return amt === null ? null : amt * (tot > 0 ? lot.usd / tot : 1);
+    };
     for (const lot of res.lots) {
       if (lot.ts < d0 || lot.ts >= d1) continue;
       if (classify(lot.token, opts.meta(lot.token)) !== "longtail") continue;
@@ -165,7 +173,7 @@ export function computeDayIndex(wallets: WalletInput[], opts: IndexOptions): Day
         complete: wi.observedUntil >= lot.ts + windowSec,
         observedSec: Math.max(0, Math.min(windowSec, wi.observedUntil - lot.ts)),
         soldKnown: soldAmount(wi.swaps, lot.tx, lot.token) !== null,
-        pnl: roundTripPnl(wi.swaps, lot.token, lot.ts, lot.usd, soldAmount(wi.swaps, lot.tx, lot.token)),
+        pnl: roundTripPnl(wi.swaps, lot.token, lot.ts, lot.usd, lotAmount(lot)),
       });
     }
   }

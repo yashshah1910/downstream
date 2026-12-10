@@ -267,3 +267,16 @@ test("a stock that quoted the sold pool and is never sold is a hold, not a stock
   close(r.rates.notRedeployed, 0);
   close(r.stocks.share, 0);
 });
+
+test("a sale split into a direct swap and SOL prices each lot on its share of the amount", () => {
+  // bought 1000 A for $100; sold all 1000 for $150 in one transaction: $90 to SOL, $60 straight into B
+  const swaps = [
+    sw(0, SOL, "A", 100, { toAmt: 1000 }),
+    { id: "l1", ts: D0 + 600, tx: "split2", from: "A", to: SOL, usd: 90, fromAmt: 600, dex: "pumpswap" },
+    { id: "l2", ts: D0 + 600, tx: "split2", from: "A", to: "B", usd: 60, fromAmt: 400, toAmt: 10, dex: "pumpswap" },
+  ];
+  const r = computeDayIndex([wallet("w", 1, swaps)], { dayStart: D0, meta, bootstrap: 0 });
+  const [win, loss] = r.winnersLosers;
+  assert.equal(loss.lots, 0, "a 50% gain split over two lots is not a loss");
+  assert.equal(win.lots, 2);
+});

@@ -107,6 +107,8 @@ const HOP_TOLERANCE = 0.1;
 const HOP_TOLERANCE_AMT = 0.02;
 /** A route gap needs unexplained money spent worth at least this share of the pass-through asset received. */
 const GAP_MIN_SHARE = 0.75;
+/** …and money coming in worth at least this share: a stray $3 SOL leg beside a cbBTC buy is no gap. */
+const GAP_MIN_IN_SHARE = 0.5;
 
 /**
  * Collapses each transaction to what the wallet actually gave up and got. A routed swap
@@ -157,11 +159,13 @@ export function netTransactions(swaps: Swap[], isMoney: (t: string) => boolean, 
       // The tell is money spent that the transaction never received (USDC out, no USDC in), with another
       // money token coming in, for most of the pass-through asset's value. A purchase paid with the wallet's
       // own SOL, or a sale split between SOL and cbBTC, spends money it also received, or none at all.
-      let unexplained = 0, otherIn = false;
-      for (const [t, x] of flow) if (isMoney(t)) { if (x.outUsd > 0 && x.inUsd === 0) unexplained += x.outUsd; }
-      for (const [t, x] of flow) if (isMoney(t) && x.inUsd > 0 && !(x.outUsd > 0 && x.inUsd === 0)) otherIn = true;
+      let unexplained = 0, moneyIn = 0;
+      for (const [t, x] of flow) if (isMoney(t)) {
+        if (x.outUsd > 0 && x.inUsd === 0) unexplained += x.outUsd;
+        else if (x.inUsd > x.outUsd) moneyIn += x.inUsd - x.outUsd;
+      }
       const gotUsd0 = got.reduce((a, g) => a + g.usd, 0);
-      if (otherIn && unexplained >= GAP_MIN_SHARE * gotUsd0) { got.length = 0; gapTxs++; }
+      if (unexplained >= GAP_MIN_SHARE * gotUsd0 && moneyIn >= GAP_MIN_IN_SHARE * gotUsd0) { got.length = 0; gapTxs++; }
     }
     if (!sent.length && !got.length) { if (hops) arbTxs++; continue; }
     const first = group.reduce((a, b) => (a.id < b.id ? a : b));
