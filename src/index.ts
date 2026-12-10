@@ -52,11 +52,12 @@ export interface DayIndex {
   magnets: Ranked[];
   feeders: Feeder[];
   pairs: Pair[];
-  launchpads: { rows: string[]; cols: string[]; usd: number[][]; exitUsd: number[] };
+  /** rebuyUsd: per row, money that went back into the very token sold (inside its own launchpad's column). */
+  launchpads: { rows: string[]; cols: string[]; usd: number[][]; exitUsd: number[]; rebuyUsd: number[] };
   stocks: { share: number; usd: number; top: Ranked[] };
   winnersLosers: { group: string; exitUsd: number; lots: number; wallets: number; retention: number; retentionCI: [number, number] | null; redeployed: number; medianReloadMin: number | null }[];
   sources: Record<string, SourceDetail>;
-  /** A reproducible random sample of edges, for onchain verification and as evidence. */
+  /** A reproducible sample of edges drawn in proportion to their weighted dollars, for onchain verification. */
   evidence: { wallet: string; src: string; dst: string; usd: number; lagMin: number; sellTx: string; buyTx: string }[];
 }
 
@@ -239,12 +240,14 @@ export function computeDayIndex(wallets: WalletInput[], opts: IndexOptions): Day
   const COLS_TAIL = ["Majors", "Tokenized stocks", "LSTs", "Not redeployed"];
   const colSet = new Map<string, number>();
   const cells = new Map<string, number>();
+  const rebuy = new Map<string, number>();
   for (const x of exits) {
     const row = launchpadOf(x.lot.dex, x.lot.token);
     rowsSet.set(row, (rowsSet.get(row) ?? 0) + x.w * x.lot.usd);
     let used = 0;
     for (const e of x.edges) {
       const c = cls(e);
+      if (c === "same") rebuy.set(row, (rebuy.get(row) ?? 0) + x.w * e.usd);
       const col = c === "major" ? "Majors" : c === "stock" ? "Tokenized stocks" : c === "lst" ? "LSTs" : launchpadOf(e.dstDex, e.dst);
       if (!COLS_TAIL.includes(col)) colSet.set(col, (colSet.get(col) ?? 0) + x.w * e.usd);
       cells.set(`${row}|${col}`, (cells.get(`${row}|${col}`) ?? 0) + x.w * e.usd);
@@ -256,7 +259,7 @@ export function computeDayIndex(wallets: WalletInput[], opts: IndexOptions): Day
   const rows = [...rowsSet].sort((a, b) => b[1] - a[1]).map(([r]) => r).slice(0, 8);
   const cols = [...[...colSet].sort((a, b) => b[1] - a[1]).map(([c]) => c).slice(0, 7), ...COLS_TAIL];
   const launchpads = {
-    rows, cols, exitUsd: rows.map((r) => rowsSet.get(r) ?? 0),
+    rows, cols, exitUsd: rows.map((r) => rowsSet.get(r) ?? 0), rebuyUsd: rows.map((r) => rebuy.get(r) ?? 0),
     usd: rows.map((r) => cols.map((c) => cells.get(`${r}|${c}`) ?? 0)),
   };
 
@@ -292,14 +295,15 @@ export function computeDayIndex(wallets: WalletInput[], opts: IndexOptions): Day
     };
   };
 
-  // Evidence sample: every edge gets a stable pseudo-random key; the 60 smallest keys are kept.
-  const all: DayIndex["evidence"] = [];
+  // Evidence sample, drawn with probability proportional to weighted dollars (Efraimidis–Spirakis keys
+  // ln(u)/size with a stable pseudo-random u per edge), so the share confirmed estimates a dollar-weighted rate.
+  const all: (DayIndex["evidence"][number] & { key: number })[] = [];
   for (const x of exits) for (const e of x.edges) {
     if (e.usd < 1) continue;
-    all.push({ wallet: x.wallet, src: e.src, dst: e.dst, usd: e.usd, lagMin: e.lag / 60, sellTx: e.sellTx, buyTx: e.buyTx });
+    const u = (hash32(`${e.sellTx}|${e.buyTx}|${e.dst}`) + 0.5) / 2 ** 32;
+    all.push({ wallet: x.wallet, src: e.src, dst: e.dst, usd: e.usd, lagMin: e.lag / 60, sellTx: e.sellTx, buyTx: e.buyTx, key: Math.log(u) / (x.w * e.usd) });
   }
-  const key = (e: DayIndex["evidence"][number]) => hash32(`${e.sellTx}|${e.buyTx}|${e.dst}`);
-  const evidence = all.sort((a, b) => key(a) - key(b)).slice(0, 60);
+  const evidence = all.sort((a, b) => b.key - a.key).slice(0, 60).map(({ key, ...e }) => e);
 
   const completeUsd = wsum((x) => (x.complete ? x.lot.usd : 0));
   return {

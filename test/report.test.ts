@@ -15,10 +15,10 @@ function snapshot(final: boolean, followRate = 1): DaySnapshot {
     { dayStart: D0, meta: () => undefined, bootstrap: 0 },
   );
   return {
-    ...idx, day: "2026-12-10", generatedAt: "", final, backfill: false,
+    ...idx, day: "2026-12-10", generatedAt: "", final, backfill: false, observedThrough: D0 + 20 * 3600,
     tape: { sellers: 10, exitUsd: 5000, bots: 1, botExitUsd: 100 },
-    sampling: { strata: [], followed: 3, sampled: Math.round(3 / followRate), followRate },
-    sensitivity: { prorataTopPairs: [], window1h: 0, window6h: 0, window24h: 0, lifoRetention: 0.6, retentionRange: [0.6, 0.7], strictBots: { maxTapeTrades: 50, wallets: 3, retention: 0.7 } },
+    sampling: { strata: [], followed: 3, bots: 0, sampled: Math.round(3 / followRate), followRate },
+    sensitivity: { prorataTopPairs: [], window1h: 0, window6h: 0, window24h: 0, lifoRetention: 0.6, retentionRange: [0.6, 0.7], botCutoffs: [{ maxTrades: 300, wallets: 3, retention: 0.7, headline: true }] },
     tokens: { MEMEA: { symbol: "AAA", name: null, cls: "longtail", fdvUsd: null }, MEMEB: { symbol: "BBB", name: null, cls: "longtail", fdvUsd: null } },
     verification: { checked: 50, ok: 48, failures: [], rpc: "public mainnet RPC" },
   };

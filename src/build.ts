@@ -18,54 +18,62 @@ export const OUT = resolve(ROOT, "web/data");
 /** A day needs this many followed wallets to be the one the dashboard opens on. */
 export const LATEST_MIN_WALLETS = 200;
 
-/** Wallets with fewer $25+ trades than this on the day's tape form the stricter-bot-rule sensitivity check. */
-export const STRICT_TAPE_TRADES = 50;
+/**
+ * A followed wallet with this many trades in its 48-hour window is automated. It matches the tape rule
+ * (150 trades of $25+ in one day). The follow-up itself only stops fetching at BOT_ROWS (900), so the
+ * build can show what the index would be at other cutoffs.
+ */
+export const BOT_WINDOW_TRADES = 300;
+export const BOT_CUTOFFS = [150, 300, 900];
 
 export interface WalletInputs {
   inputs: WalletInput[];
-  bots: { wallets: number; tapeExitUsd: number };
+  /** Automated wallets: on the tape, plus sampled ones found in the follow-up. exitUsd is an estimate for all tape sellers. */
+  bots: { wallets: number; exitUsd: number };
   tape: { sellers: number; exitUsd: number };
-  /** Sampled sellers in scope (not known bots) and how many of them have been followed, per stratum. */
-  response: { sampled: number[]; followed: number[] };
-  tapeTrades: Map<string, number>;
+  /** Per stratum: sampled sellers (not tape bots), followed people, and followed wallets found to be bots. */
+  response: { sampled: number[]; followed: number[]; bots: number[] };
 }
 
 /**
- * Followed wallets of `day` with their weights. A wallet's weight is 1/p for its stratum, scaled by
- * sampled/followed in that stratum, so sampled sellers not followed yet are stood for by those that were
- * (a nonresponse adjustment) instead of silently dropping out of the totals.
+ * Followed wallets of `day` with their weights. A wallet's weight is 1/p for its stratum, times
+ * sampled / examined in that stratum (examined = followed people + followed bots). Sampled sellers not
+ * followed yet are so stood for by followed people at the bot rate seen among those examined: a
+ * nonresponse adjustment that neither drops them nor counts them all as people.
  */
-export function walletInputs(db: Db, day: string): WalletInputs {
+export function walletInputs(db: Db, day: string, botWindowTrades = BOT_WINDOW_TRADES): WalletInputs {
   const d0 = dayStart(day);
   const sellers = tapeSellers(db, day);
   const tapeBotSet = tapeBots(db, day);
-  const tapeTrades = new Map<string, number>();
-  for (const r of db.prepare("SELECT wallet, COUNT(*) c FROM trades WHERE source='pool' AND ts >= ? AND ts < ? GROUP BY wallet").all(d0, d0 + DAY) as any[])
-    tapeTrades.set(r.wallet, r.c);
   const follows = db.prepare("SELECT wallet, status, fetched_until FROM follows WHERE day=?").all(day) as any[];
   const q = db.prepare(`SELECT id, ts, tx, pool, dex, from_token, to_token, usd, from_amt, to_amt, anomalous
     FROM trades WHERE wallet=? AND ts >= ? AND ts < ?`);
-  const sampled = STRATA.map(() => 0), followed = STRATA.map(() => 0);
+  const sampled = STRATA.map(() => 0), followed = STRATA.map(() => 0), botsN = STRATA.map(() => 0);
   for (const [w, usd] of sellers) if (!tapeBotSet.has(w) && isSampled(w, day, usd)) sampled[stratumOf(usd)]++;
   const inputs: WalletInput[] = [];
-  const botSet = new Set(tapeBotSet);
+  const followBots: { usd: number; h: number }[] = [];
   for (const f of follows) {
     const usd = sellers.get(f.wallet);
     if (usd === undefined || !isSampled(f.wallet, day, usd) || tapeBotSet.has(f.wallet)) continue;
-    if (f.status === "bot") { botSet.add(f.wallet); sampled[stratumOf(usd)]--; continue; } // found to be a bot: out of scope
+    const h = stratumOf(usd);
+    if (f.status === "bot") { botsN[h]++; followBots.push({ usd, h }); continue; }
     const swaps: Swap[] = (q.all(f.wallet, d0, d0 + 2 * DAY) as any[]).map((r) => ({
       id: r.id, ts: r.ts, tx: r.tx, pool: r.pool, dex: r.dex, from: r.from_token, to: r.to_token, usd: r.usd,
       fromAmt: r.from_amt, toAmt: r.to_amt, anomalous: !!r.anomalous,
     }));
-    followed[stratumOf(usd)]++;
-    inputs.push({ wallet: f.wallet, weight: 1 / inclusionP(usd), stratum: stratumOf(usd), observedUntil: f.fetched_until, swaps });
+    if (swaps.length >= botWindowTrades) { botsN[h]++; followBots.push({ usd, h }); continue; }
+    followed[h]++;
+    inputs.push({ wallet: f.wallet, weight: 1 / inclusionP(usd), stratum: h, observedUntil: f.fetched_until, swaps });
   }
-  for (const wi of inputs) wi.weight *= sampled[wi.stratum] / followed[wi.stratum];
-  let botUsd = 0, total = 0;
-  for (const [w, usd] of sellers) { total += usd; if (botSet.has(w)) botUsd += usd; }
+  const factor = sampled.map((n, h) => (followed[h] + botsN[h] ? n / (followed[h] + botsN[h]) : 0));
+  for (const wi of inputs) wi.weight *= factor[wi.stratum];
+  let tapeBotUsd = 0, total = 0;
+  for (const [w, usd] of sellers) { total += usd; if (tapeBotSet.has(w)) tapeBotUsd += usd; }
+  const followBotUsd = followBots.reduce((a, b) => a + (b.usd / STRATA[b.h].p) * factor[b.h], 0);
+  const followBotWallets = followBots.reduce((a, b) => a + factor[b.h] / STRATA[b.h].p, 0);
   return {
-    inputs, tapeTrades, response: { sampled, followed },
-    bots: { wallets: [...sellers.keys()].filter((w) => botSet.has(w)).length, tapeExitUsd: botUsd },
+    inputs, response: { sampled, followed, bots: botsN },
+    bots: { wallets: Math.round([...sellers.keys()].filter((w) => tapeBotSet.has(w)).length + followBotWallets), exitUsd: tapeBotUsd + followBotUsd },
     tape: { sellers: sellers.size, exitUsd: total },
   };
 }
@@ -95,24 +103,26 @@ export interface DaySnapshot extends DayIndex {
   generatedAt: string;
   final: boolean;
   tape: { sellers: number; exitUsd: number; bots: number; botExitUsd: number };
-  /** followRate: share of sampled, in-scope sellers that have been followed. The dollar headline waits for 90%. */
-  sampling: { strata: { name: string; p: number; sampled: number; followed: number }[]; followed: number; sampled: number; followRate: number };
+  /** followRate: share of sampled, in-scope sellers that have been examined. The dollar headline waits for 90%. */
+  sampling: { strata: { name: string; p: number; sampled: number; followed: number; bots: number }[]; followed: number; bots: number; sampled: number; followRate: number };
   sensitivity: {
     prorataTopPairs: { src: string; dst: string; fifoUsd: number; prorataUsd: number }[];
     window1h: number; window6h: number; window24h: number;
     /** Retention when buys spend the newest proceeds first; with FIFO it brackets the day-edge effect. */
     lifoRetention: number;
     retentionRange: [number, number];
-    /** Retention among wallets with under STRICT_TAPE_TRADES trades on the tape. */
-    strictBots: { maxTapeTrades: number; wallets: number; retention: number };
+    /** Retention with other bot cutoffs (trades in the 48-hour window); the headline uses BOT_WINDOW_TRADES. */
+    botCutoffs: { maxTrades: number; wallets: number; retention: number; headline: boolean }[];
   };
   tokens: Record<string, { symbol: string | null; name: string | null; cls: string; fdvUsd: number | null }>;
   verification: { checked: number; ok: number; failures: { sellTx: string; buyTx: string; detail: string }[]; rpc: string } | null;
   backfill: boolean;
+  /** Median time (unix s) up to which followed wallets' trades are known; on a provisional day, numbers hold "so far". */
+  observedThrough: number | null;
 }
 
 export async function buildDay(db: Db, day: string, enrich = hasProKey(), verify = true): Promise<DaySnapshot | null> {
-  const { inputs, bots, tape, response, tapeTrades } = walletInputs(db, day);
+  const { inputs, bots, tape, response } = walletInputs(db, day);
   if (!inputs.length) return null;
   if (enrich) await refreshTokenizedAssets(db, (s) => console.log(s)).catch((e) => console.error(`stock list: ${e.message}`));
   let metaMap = tokenMetaMap(db);
@@ -121,9 +131,12 @@ export async function buildDay(db: Db, day: string, enrich = hasProKey(), verify
   const fifo = computeDayIndex(inputs, { dayStart: d0, meta, bootstrap: 500 });
   const pr = computeDayIndex(inputs, { dayStart: d0, meta, method: "prorata", bootstrap: 0 });
   const lifo = computeDayIndex(inputs, { dayStart: d0, meta, method: "lifo", bootstrap: 0 });
-  const strictInputs = inputs.filter((w) => (tapeTrades.get(w.wallet) ?? 0) < STRICT_TAPE_TRADES);
-  const strict = computeDayIndex(strictInputs, { dayStart: d0, meta, bootstrap: 0 });
-  const sampledN = response.sampled.reduce((a, b) => a + b, 0), followedN = response.followed.reduce((a, b) => a + b, 0);
+  const botCutoffs = BOT_CUTOFFS.map((maxTrades) => {
+    const r = maxTrades === BOT_WINDOW_TRADES ? fifo : computeDayIndex(walletInputs(db, day, maxTrades).inputs, { dayStart: d0, meta, bootstrap: 0 });
+    return { maxTrades, wallets: r.coverage.wallets, retention: r.rates.retention, headline: maxTrades === BOT_WINDOW_TRADES };
+  });
+  const sum = (a: number[]) => a.reduce((x, y) => x + y, 0);
+  const sampledN = sum(response.sampled), followedN = sum(response.followed), botsN = sum(response.bots);
 
   const shown = new Set<string>();
   for (const m of fifo.magnets) shown.add(m.token);
@@ -152,21 +165,22 @@ export async function buildDay(db: Db, day: string, enrich = hasProKey(), verify
     day,
     generatedAt: new Date().toISOString(),
     final: fifo.coverage.windowComplete > 0.999,
-    tape: { sellers: tape.sellers, exitUsd: tape.exitUsd, bots: bots.wallets, botExitUsd: bots.tapeExitUsd },
+    tape: { sellers: tape.sellers, exitUsd: tape.exitUsd, bots: bots.wallets, botExitUsd: bots.exitUsd },
     sampling: {
-      strata: STRATA.map((s, i) => ({ name: s.name, p: s.p, sampled: response.sampled[i], followed: response.followed[i] })),
-      followed: followedN, sampled: sampledN, followRate: sampledN ? followedN / sampledN : 0,
+      strata: STRATA.map((s, i) => ({ name: s.name, p: s.p, sampled: response.sampled[i], followed: response.followed[i], bots: response.bots[i] })),
+      followed: followedN, bots: botsN, sampled: sampledN, followRate: sampledN ? (followedN + botsN) / sampledN : 0,
     },
     sensitivity: {
       prorataTopPairs: fifo.pairs.slice(0, 10).map((p) => ({ src: p.src, dst: p.dst, fifoUsd: p.usd, prorataUsd: prPairs.get(`${p.src}>${p.dst}`) ?? 0 })),
       window1h: lag("1h"), window6h: lag("6h"), window24h: lag("24h"),
       lifoRetention: lifo.rates.retention,
       retentionRange: [Math.min(fifo.rates.retention, lifo.rates.retention), Math.max(fifo.rates.retention, lifo.rates.retention)],
-      strictBots: { maxTapeTrades: STRICT_TAPE_TRADES, wallets: strict.coverage.wallets, retention: strict.rates.retention },
+      botCutoffs,
     },
     tokens,
     verification,
     backfill: firstTape > dayStart(day) + 3600,
+    observedThrough: inputs.length ? [...inputs.map((w) => w.observedUntil)].sort((a, b) => a - b)[Math.floor(inputs.length / 2)] : null,
   };
 }
 

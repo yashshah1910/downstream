@@ -61,7 +61,7 @@ export function writeNote(s: DaySnapshot, prev?: { retention: number } | null): 
   if (stock) lines.push(`- Memecoins → tokenized stocks: ${pct(s.stocks.share, 2)} of exit money, led by ${sym(stock.token)} (${usd(stock.usd)}).`);
   lines.push("");
   lines.push(`**Coverage.** ${s.tape.bots.toLocaleString("en")} automated wallets (bots, market makers), ${pct(botShare)} of exit dollars on the pool tape, are set aside. ` +
-    `${s.sampling.followed.toLocaleString("en")} of ${s.sampling.sampled.toLocaleString("en")} sampled sellers have been followed through their full trade history; the ${c.wallets.toLocaleString("en")} with a long-tail exit that day are weighted to stand for ${Math.round(c.walletsWeighted).toLocaleString("en")} of the ${(s.tape.sellers - s.tape.bots).toLocaleString("en")} other long-tail sellers on the tape.` +
+    `${(s.sampling.followed + (s.sampling.bots ?? 0)).toLocaleString("en")} of ${s.sampling.sampled.toLocaleString("en")} sampled sellers have been followed through their full trade history (${(s.sampling.bots ?? 0).toLocaleString("en")} of them turned out to be automated too); the ${c.wallets.toLocaleString("en")} people with a long-tail exit that day are weighted to stand for ${Math.round(c.walletsWeighted).toLocaleString("en")} of the ${Math.max(0, s.tape.sellers - s.tape.bots).toLocaleString("en")} non-bot long-tail sellers estimated on the tape.` +
     (showDollars(s) ? "" : ` The dollar total is stated once ${pct(DOLLAR_HEADLINE_MIN_FOLLOW)} of sampled sellers are followed.`) +
     (s.verification?.checked ? ` ${s.verification.ok} of ${s.verification.checked} sampled sell and buy trades re-checked on Solana.` : ""));
   lines.push("");
