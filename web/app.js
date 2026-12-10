@@ -1,0 +1,356 @@
+// Downstream dashboard. Reads the JSON snapshots written by `npm run build` (web/data).
+const $ = (s) => document.querySelector(s);
+const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const CLASS_COLOR = { longtail: "--river", same: "--shallows", major: "--majors", stock: "--stocks", lst: "--lst", none: "--bank" };
+const CLASS_LABEL = {
+  longtail: "Other long-tail tokens", same: "Same token again", major: "Majors (JUP, BONK, WBTC…)",
+  stock: "Tokenized stocks & gold", lst: "Liquid staking (JitoSOL…)", none: "Not redeployed onchain",
+};
+
+const fmtUsd = (v) => {
+  if (v == null || !isFinite(v)) return "–";
+  const a = Math.abs(v);
+  if (a >= 1e9) return `$${(v / 1e9).toFixed(2)}B`;
+  if (a >= 1e6) return `$${(v / 1e6).toFixed(a >= 1e7 ? 1 : 2)}M`;
+  if (a >= 1e3) return `$${(v / 1e3).toFixed(a >= 1e4 ? 0 : 1)}k`;
+  return `$${v.toFixed(0)}`;
+};
+const pct = (v, d = 0) => (v == null || !isFinite(v) ? "–" : `${(v * 100).toFixed(d)}%`);
+const mins = (m) => (m == null ? "–" : m < 1 ? "under a minute" : m < 90 ? `${Math.round(m)} min` : `${(m / 60).toFixed(1)} h`);
+const dayLabel = (d) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+
+let IDX = null, DAY = null;
+const sym = (a) => DAY?.tokens?.[a]?.symbol || `${a.slice(0, 4)}…${a.slice(-4)}`;
+const tokLink = (a) => `<a class="tok" href="https://solscan.io/token/${esc(a)}" target="_blank" rel="noopener" title="${esc(DAY?.tokens?.[a]?.name || a)}">${esc(sym(a))}</a>`;
+const txLink = (sig, label) => `<a href="https://solscan.io/tx/${esc(sig)}" target="_blank" rel="noopener">${label}</a>`;
+
+async function getJson(url) {
+  const r = await fetch(url, { cache: "no-cache" });
+  if (!r.ok) throw new Error(`${url}: ${r.status}`);
+  return r.json();
+}
+
+async function init() {
+  try {
+    IDX = await getJson("/data/index.json");
+  } catch {
+    $("#lede").textContent = "No snapshot yet. Run npm run build after the collector has followed some sellers.";
+    return;
+  }
+  const params = new URLSearchParams(location.search);
+  const sel = $("#day");
+  for (const d of [...IDX.days].reverse()) {
+    const o = document.createElement("option");
+    o.value = d.day;
+    o.textContent = `${dayLabel(d.day)}${d.final ? "" : " (provisional)"}`;
+    sel.append(o);
+  }
+  sel.value = params.get("day") && IDX.days.some((d) => d.day === params.get("day")) ? params.get("day") : IDX.latest;
+  sel.addEventListener("change", () => { history.replaceState(null, "", `?day=${sel.value}${location.hash}`); load(sel.value); });
+  await load(sel.value);
+}
+
+async function load(day) {
+  DAY = await getJson(`/data/days/${day}.json`);
+  $("#json-link").href = `/data/days/${day}.json`;
+  renderLede();
+  renderRiver();
+  renderFindings();
+  renderLag();
+  renderHistory();
+  renderTables();
+  renderMatrix();
+  renderWinLose();
+  renderStocks();
+  renderTokenPicker();
+  renderMethod();
+  $("#generated").textContent = `Snapshot built ${new Date(DAY.generatedAt).toUTCString()}.`;
+}
+
+function renderLede() {
+  const r = DAY.rates, c = DAY.coverage;
+  const when = DAY.final ? "Within 24 hours" : "So far, within 24 hours";
+  $("#lede").textContent = `On ${dayLabel(DAY.day)}, sellers took ${fmtUsd(c.exitUsdWeighted)} out of Solana's long-tail tokens. ${when}, ${pct(r.retention)} of it was back in long-tail tokens.`;
+  const ci = r.retentionCI ? ` (95% interval ${pct(r.retentionCI[0])}–${pct(r.retentionCI[1])})` : "";
+  $("#lede-sub").textContent =
+    `Retention${ci}. ${pct(r.redeployed)} went into any token, ${pct(r.byClass.major)} into majors and ${pct(r.byClass.stock, 1)} into tokenized stocks; ` +
+    `${pct(r.notRedeployed)} was not redeployed onchain. Median reload time: ${mins(DAY.reload.medianMinutes)}. ` +
+    `Based on ${c.wallets.toLocaleString()} followed wallets standing for ${Math.round(c.walletsWeighted).toLocaleString()} sellers.` +
+    (DAY.final ? "" : ` Provisional: ${pct(c.windowComplete)} of exit dollars have a complete 24-hour follow-up so far.`);
+}
+
+const FIXED_COLS = { "Majors": "major", "Tokenized stocks": "stock", "LSTs": "lst", "Not redeployed": "none" };
+
+/** The launchpad matrix, with launchpads under 4% of exits merged so every node in the river is legible. */
+function riverData() {
+  const lp = DAY.launchpads, total = DAY.coverage.exitUsdWeighted || 1;
+  const rowKeep = lp.rows.map((r, i) => lp.exitUsd[i] / total >= 0.04);
+  const colTot = lp.cols.map((_, j) => lp.usd.reduce((a, row) => a + row[j], 0));
+  const colKeep = lp.cols.map((c, j) => c in FIXED_COLS ? colTot[j] > 0 : colTot[j] / total >= 0.04);
+  const rows = [], rowOf = [];
+  lp.rows.forEach((r, i) => { const name = rowKeep[i] ? r : "Other launchpads"; if (!rows.includes(name)) rows.push(name); rowOf[i] = rows.indexOf(name); });
+  const cols = [], colOf = [];
+  lp.cols.forEach((c, j) => {
+    if (c in FIXED_COLS && !colKeep[j]) { colOf[j] = -1; return; }
+    const name = colKeep[j] ? c : "Other launchpads";
+    if (!cols.some((x) => x.col === name)) cols.push({ col: name, cls: FIXED_COLS[name] ?? "longtail", label: FIXED_COLS[name] ? CLASS_LABEL[FIXED_COLS[name]] : name === "Other launchpads" ? "Tokens on other launchpads" : `${name} tokens` });
+    colOf[j] = cols.findIndex((x) => x.col === name);
+  });
+  const cols2 = [...cols.filter((c) => c.cls === "longtail"), ...cols.filter((c) => c.cls !== "longtail")];
+  const remap = cols.map((c) => cols2.indexOf(c));
+  const usd = rows.map(() => cols2.map(() => 0));
+  lp.usd.forEach((row, i) => row.forEach((v, j) => { if (colOf[j] >= 0) usd[rowOf[i]][remap[colOf[j]]] += v; }));
+  return { rows, cols: cols2, usd };
+}
+
+function renderRiver() {
+  const el = $("#river");
+  el.innerHTML = "";
+  if (!DAY.launchpads.rows.length || !window.d3?.sankey) { el.textContent = "No flows yet for this day."; return; }
+  const { rows, cols, usd } = riverData();
+  const narrow = el.clientWidth < 640;
+  const W = Math.max(narrow ? 360 : 640, el.clientWidth), H = Math.max(360, Math.min(560, 64 * Math.max(rows.length, cols.length)));
+  const nodes = [
+    ...rows.map((r, i) => ({ id: `s${i}`, name: r === "Other DEX" ? "Other DEX tokens" : r === "Other launchpads" ? "Other launchpads" : `${r} tokens`, side: "src" })),
+    ...cols.map((d, j) => ({ id: `d${j}`, name: d.label, cls: d.cls, side: "dst" })),
+  ];
+  const links = [];
+  usd.forEach((row, i) => row.forEach((v, j) => { if (v > 0) links.push({ source: `s${i}`, target: `d${j}`, value: v, cls: cols[j].cls }); }));
+  const sk = d3.sankey().nodeId((d) => d.id).nodeWidth(10).nodePadding(22).nodeSort(null)
+    .extent([[narrow ? 96 : 160, 10], [W - (narrow ? 120 : 240), H - 10]]);
+  const g = sk({ nodes: nodes.map((d) => ({ ...d })), links: links.map((d) => ({ ...d })) });
+  const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${W} ${H}`);
+  const tip = tooltip();
+  svg.append("g").selectAll("path").data(g.links).join("path").attr("class", "link")
+    .attr("d", d3.sankeyLinkHorizontal()).attr("fill", "none")
+    .attr("stroke", (d) => css(CLASS_COLOR[d.cls])).attr("stroke-width", (d) => Math.max(1, d.width)).attr("opacity", 0.55)
+    .on("mousemove", (ev, d) => tip.show(ev, `${esc(d.source.name)} → ${esc(d.target.name)}<br><b>${fmtUsd(d.value)}</b>, ${pct(d.value / d.source.value)} of these exits`))
+    .on("mouseleave", tip.hide);
+  const node = svg.append("g").selectAll("g").data(g.nodes).join("g");
+  node.append("rect").attr("x", (d) => d.x0).attr("y", (d) => d.y0).attr("width", (d) => d.x1 - d.x0).attr("height", (d) => Math.max(1, d.y1 - d.y0))
+    .attr("fill", (d) => (d.side === "src" ? css("--ink") : css(CLASS_COLOR[d.cls]))).attr("rx", 2);
+  const lx = (d) => (d.side === "src" ? d.x0 - 10 : d.x1 + 10);
+  const label = node.append("text").attr("x", lx).attr("y", (d) => (d.y0 + d.y1) / 2).attr("text-anchor", (d) => (d.side === "src" ? "end" : "start"));
+  label.append("tspan").attr("class", "node-label").attr("dy", "-0.15em").text((d) => d.name);
+  label.append("tspan").attr("class", "node-value").attr("x", lx).attr("dy", "1.25em")
+    .text((d) => `${fmtUsd(d.value)} · ${pct(d.value / DAY.coverage.exitUsdWeighted)}`);
+  $("#river-cap").textContent = "Left: the launchpad each sold token trades on. Right: what its sellers bought with the proceeds within 24 hours. Width is dollars, weighted to stand for all sellers on the tape. Launchpads under 4% are grouped.";
+}
+
+function tooltip() {
+  let t = document.querySelector(".tip");
+  if (!t) { t = document.createElement("div"); t.className = "tip"; t.hidden = true; document.body.append(t); }
+  return {
+    show(ev, html) { t.innerHTML = html; t.hidden = false; t.style.left = `${Math.min(ev.clientX + 14, innerWidth - 300)}px`; t.style.top = `${ev.clientY + 14}px`; },
+    hide() { t.hidden = true; },
+  };
+}
+
+function findings() {
+  const out = [];
+  const r = DAY.rates, m = DAY.magnets[0];
+  if (DAY.reload.medianMinutes != null) {
+    const fast = r.byLag.find((l) => l.within === "1h");
+    out.push(`Exit money moves fast: ${pct(fast.retention)} of it was in another long-tail position within an hour, and the typical seller who reloaded did so after ${mins(DAY.reload.medianMinutes)}.`);
+  }
+  if (m) out.push(`${sym(m.token)} was the strongest magnet, pulling ${fmtUsd(m.usd)} of other tokens' exit money from ${m.wallets} followed wallets who had sold ${m.sources} different tokens.`);
+  const [win, loss] = DAY.winnersLosers;
+  if (win?.lots >= 20 && loss?.lots >= 20) {
+    const diff = win.retention - loss.retention;
+    out.push(Math.abs(diff) < 0.05
+      ? `Winners and losers behaved alike: sellers at a profit put ${pct(win.retention)} back into long-tail tokens, sellers at a loss ${pct(loss.retention)}.`
+      : `Sellers who took a ${diff > 0 ? "profit" : "loss"} were more likely to go straight back in: ${pct(Math.max(win.retention, loss.retention))} against ${pct(Math.min(win.retention, loss.retention))} for those who took a ${diff > 0 ? "loss" : "profit"}.`);
+  }
+  if (DAY.stocks.usd > 0 && DAY.stocks.top[0]) out.push(`${pct(DAY.stocks.share, 1)} of memecoin exit money crossed into tokenized stocks and gold, led by ${sym(DAY.stocks.top[0].token)} (${fmtUsd(DAY.stocks.top[0].usd)}).`);
+  const lp = DAY.launchpads, pi = lp.rows.indexOf("pump.fun"), pc = lp.cols.indexOf("pump.fun");
+  if (pi >= 0 && pc >= 0) {
+    const tail = lp.cols.map((c, j) => (["Majors", "Tokenized stocks", "LSTs", "Not redeployed"].includes(c) ? 0 : lp.usd[pi][j])).reduce((a, b) => a + b, 0);
+    if (tail > 0) out.push(`Launchpad loyalty is high: of pump.fun sellers' money that went back into new tokens, ${pct(lp.usd[pi][pc] / tail)} stayed on pump.fun.`);
+  }
+  return out.slice(0, 4);
+}
+function renderFindings() { $("#findings").innerHTML = findings().map((f) => `<li>${esc(f)}</li>`).join(""); }
+
+function renderLag() {
+  const el = $("#lag"); el.innerHTML = "";
+  const data = DAY.rates.byLag;
+  const W = Math.max(320, el.clientWidth), H = 200, m = { t: 12, r: 12, b: 28, l: 40 };
+  const svg = d3.select(el).append("svg").attr("class", "chart").attr("viewBox", `0 0 ${W} ${H}`);
+  const x = d3.scaleBand().domain(data.map((d) => d.within)).range([m.l, W - m.r]).padding(0.35);
+  const y = d3.scaleLinear().domain([0, Math.max(0.2, d3.max(data, (d) => d.redeployed)) * 1.1]).range([H - m.b, m.t]);
+  svg.append("g").attr("class", "grid").attr("transform", `translate(${m.l},0)`).call(d3.axisLeft(y).ticks(4).tickSize(-(W - m.l - m.r)).tickFormat("")).select(".domain").remove();
+  svg.append("g").attr("class", "axis").attr("transform", `translate(0,${H - m.b})`).call(d3.axisBottom(x).tickFormat((d) => `within ${d}`));
+  svg.append("g").attr("class", "axis").attr("transform", `translate(${m.l},0)`).call(d3.axisLeft(y).ticks(4).tickFormat(d3.format(".0%"))).select(".domain").remove();
+  const bw = x.bandwidth() / 2;
+  svg.selectAll("rect.any").data(data).join("rect").attr("x", (d) => x(d.within)).attr("width", bw - 2).attr("y", (d) => y(d.redeployed)).attr("height", (d) => y(0) - y(d.redeployed)).attr("fill", css("--bank"));
+  svg.selectAll("rect.ret").data(data).join("rect").attr("x", (d) => x(d.within) + bw).attr("width", bw - 2).attr("y", (d) => y(d.retention)).attr("height", (d) => y(0) - y(d.retention)).attr("fill", css("--river"));
+  $("#reload-note").innerHTML = `<span class="chip" style="background:var(--bank)"></span>Into any token <span class="chip" style="background:var(--river);margin-left:12px"></span>Back into long-tail tokens. Median reload: ${mins(DAY.reload.medianMinutes)} per exit, ${mins(DAY.reload.medianMinutesUsd)} per dollar.`;
+}
+
+function renderHistory() {
+  const el = $("#history"); el.innerHTML = "";
+  const data = IDX.days.filter((d) => d.wallets >= 20);
+  if (data.length < 2) { el.innerHTML = `<p class="note">The series starts on ${dayLabel(IDX.days[0]?.day ?? DAY.day)}; a second day appears once its follow-up has run.</p>`; return; }
+  const W = Math.max(320, el.clientWidth), H = 220, m = { t: 12, r: 16, b: 28, l: 44 };
+  const svg = d3.select(el).append("svg").attr("class", "chart").attr("viewBox", `0 0 ${W} ${H}`);
+  const x = d3.scalePoint().domain(data.map((d) => d.day)).range([m.l, W - m.r]).padding(0.3);
+  const y = d3.scaleLinear().domain([0, 1]).range([H - m.b, m.t]);
+  svg.append("g").attr("class", "grid").attr("transform", `translate(${m.l},0)`).call(d3.axisLeft(y).ticks(4).tickSize(-(W - m.l - m.r)).tickFormat("")).select(".domain").remove();
+  svg.append("g").attr("class", "axis").attr("transform", `translate(0,${H - m.b})`).call(d3.axisBottom(x).tickFormat(dayLabel));
+  svg.append("g").attr("class", "axis").attr("transform", `translate(${m.l},0)`).call(d3.axisLeft(y).ticks(4).tickFormat(d3.format(".0%"))).select(".domain").remove();
+  const ci = data.filter((d) => d.retentionCI);
+  svg.append("path").datum(ci).attr("fill", css("--river")).attr("opacity", 0.15)
+    .attr("d", d3.area().x((d) => x(d.day)).y0((d) => y(d.retentionCI[0])).y1((d) => y(d.retentionCI[1])));
+  svg.append("path").datum(data).attr("fill", "none").attr("stroke", css("--river")).attr("stroke-width", 2.5).attr("d", d3.line().x((d) => x(d.day)).y((d) => y(d.retention)));
+  svg.selectAll("circle").data(data).join("circle").attr("cx", (d) => x(d.day)).attr("cy", (d) => y(d.retention)).attr("r", (d) => (d.day === DAY.day ? 6 : 4))
+    .attr("fill", (d) => (d.final && !d.backfill ? css("--river") : css("--paper"))).attr("stroke", css("--river")).attr("stroke-width", 2)
+    .style("cursor", "pointer").on("click", (_, d) => { $("#day").value = d.day; $("#day").dispatchEvent(new Event("change")); });
+}
+
+function renderTables() {
+  const max = d3.max(DAY.magnets, (d) => d.usd) || 1;
+  $("#magnets tbody").innerHTML = DAY.magnets.slice(0, 12).map((d) => `<tr><td>${tokLink(d.token)}<small>${esc(clsLabelShort(d.token))}</small><div class="bar" style="width:${(100 * d.usd) / max}%"></div></td><td class="num">${fmtUsd(d.usd)}</td><td class="num">${d.wallets}</td><td class="num">${d.sources}</td></tr>`).join("") || emptyRow(4);
+  $("#feeders tbody").innerHTML = DAY.feeders.slice(0, 12).map((d) => `<tr class="clickable" data-token="${esc(d.token)}"><td>${tokLink(d.token)}</td><td class="num">${fmtUsd(d.exitUsd)}</td><td class="num">${pct(d.retention)}</td><td>${d.topDest ? esc(sym(d.topDest)) : "–"}</td></tr>`).join("") || emptyRow(4);
+  for (const tr of document.querySelectorAll("#feeders tr.clickable")) tr.addEventListener("click", (e) => { if (e.target.closest("a")) return; showToken(tr.dataset.token, true); });
+  $("#pairs tbody").innerHTML = DAY.pairs.slice(0, 20).map((p) => `<tr><td>${tokLink(p.src)}</td><td class="arrow">→</td><td>${tokLink(p.dst)}</td><td class="num">${fmtUsd(p.usd)}</td><td class="num">${p.wallets}</td><td class="num">${p.medianLagMin != null ? mins(p.medianLagMin) : "–"}</td><td>${txLink(p.example.sellTx, "sell")} · ${txLink(p.example.buyTx, "buy")}</td></tr>`).join("") || emptyRow(7);
+}
+const emptyRow = (n) => `<tr><td colspan="${n}" class="note">Nothing for this day yet.</td></tr>`;
+function clsLabelShort(a) {
+  const c = DAY.tokens?.[a]?.cls;
+  return c === "stock" ? "stock" : c === "major" ? "major" : c === "lst" ? "LST" : "";
+}
+
+function renderMatrix() {
+  const lp = DAY.launchpads;
+  if (!lp.rows.length) { $("#matrix").innerHTML = ""; return; }
+  const color = d3.scaleSequential([0, 0.8], d3.interpolateRgb(css("--paper-2"), css("--river")));
+  const head = `<tr><th></th>${lp.cols.map((c) => `<th class="col">${esc(c)}</th>`).join("")}<th class="col">Exits</th></tr>`;
+  const body = lp.rows.map((r, i) => {
+    const tot = lp.exitUsd[i] || 1;
+    return `<tr><th>${esc(r)}</th>${lp.usd[i].map((v, j) => {
+      const s = v / tot;
+      return `<td style="background:${color(s)};color:${s > 0.45 ? css("--paper") : css("--ink")}" title="${esc(r)} → ${esc(lp.cols[j])}: ${fmtUsd(v)}">${s >= 0.005 ? pct(s) : ""}</td>`;
+    }).join("")}<td class="note">${fmtUsd(tot)}</td></tr>`;
+  }).join("");
+  $("#matrix").innerHTML = `<table>${head}${body}</table>`;
+}
+
+function hbars(rows) {
+  return rows.map((r) => `<div class="dest-row"><span>${r.label}</span><div class="track"><div class="fill" style="width:${Math.min(100, r.v * 100)}%;background:${r.color}"></div></div><span class="num">${r.text}</span></div>`).join("");
+}
+function renderWinLose() {
+  $("#winlose").innerHTML = hbars(DAY.winnersLosers.map((g) => ({ label: `${esc(g.group)} <small class="note">(${g.lots} exits)</small>`, v: g.retention, color: css("--river"), text: pct(g.retention) })))
+    + `<p class="note">Bar: share back in long-tail tokens within 24 hours. Median reload: ${DAY.winnersLosers.map((g) => `${esc(g.group.toLowerCase())} ${mins(g.medianReloadMin)}`).join("; ")}.</p>`;
+}
+function renderStocks() {
+  const s = DAY.stocks;
+  const max = d3.max(s.top, (d) => d.usd) || 1;
+  $("#stocks").innerHTML = `<p><b>${pct(s.share, 2)}</b> of long-tail exit money (${fmtUsd(s.usd)}) went into tokenized stocks and gold within 24 hours.</p>` +
+    (s.top.length ? hbars(s.top.slice(0, 6).map((d) => ({ label: tokLink(d.token), v: d.usd / max, color: css("--stocks"), text: fmtUsd(d.usd) }))) : `<p class="note">No followed seller bought a tokenized stock on this day.</p>`);
+}
+
+function renderTokenPicker() {
+  const sel = $("#token-pick");
+  const entries = Object.entries(DAY.sources);
+  sel.innerHTML = entries.map(([a, s]) => `<option value="${esc(a)}">${esc(sym(a))} · ${fmtUsd(s.exitUsd)} sold</option>`).join("");
+  sel.onchange = () => showToken(sel.value, false);
+  const fromHash = location.hash.startsWith("#t=") ? decodeURIComponent(location.hash.slice(3)) : null;
+  showToken(fromHash && DAY.sources[fromHash] ? fromHash : entries[0]?.[0], false);
+  if (fromHash) $("#token").scrollIntoView();
+}
+function showToken(addr, scroll) {
+  if (!addr) { $("#token-detail").innerHTML = `<p class="note">No sellers followed yet for this day.</p>`; return; }
+  const s = DAY.sources[addr];
+  $("#token-pick").value = addr;
+  if (!s) { $("#token-detail").innerHTML = `<p class="note">This token is not among the 60 most-sold tokens of the day.</p>`; return; }
+  const rows = s.dests.map((d) => ({ label: `${tokLink(d.token)} <small class="note">${d.cls === "same" ? "rebuy" : d.cls === "longtail" ? "" : esc(d.cls)}</small>`, v: d.usd / s.exitUsd, color: css(CLASS_COLOR[d.cls]), text: fmtUsd(d.usd) }));
+  rows.push({ label: "Not redeployed onchain", v: s.notRedeployedUsd / s.exitUsd, color: css("--bank"), text: fmtUsd(s.notRedeployedUsd) });
+  $("#token-detail").innerHTML = `<p>Sellers of ${tokLink(addr)} took out <b>${fmtUsd(s.exitUsd)}</b> (${s.wallets} followed wallets). Median reload into another long-tail token: ${mins(s.medianReloadMin)}. <a href="#t=${esc(addr)}">Link to this view</a></p>` + hbars(rows);
+  if (scroll) { history.replaceState(null, "", `#t=${addr}`); $("#token").scrollIntoView(); }
+}
+
+function renderMethod() {
+  const c = DAY.coverage, t = DAY.tape;
+  $("#coverage").innerHTML = `<h3>Coverage for ${dayLabel(DAY.day)}</h3><table class="kv">
+    <tr><td>Sellers of long-tail tokens on the pool tape</td><td>${t.sellers.toLocaleString()}</td></tr>
+    <tr><td>Their exits on the tape</td><td>${fmtUsd(t.exitUsd)}</td></tr>
+    <tr><td>Automated wallets set aside (bots, market makers)</td><td>${t.bots.toLocaleString()} · ${fmtUsd(t.botExitUsd)}</td></tr>
+    <tr><td>Wallets followed through their full trade history</td><td>${c.wallets.toLocaleString()}</td></tr>
+    <tr><td>Sellers they stand for (sum of 1/p weights)</td><td>${Math.round(c.walletsWeighted).toLocaleString()}</td></tr>
+    <tr><td>Exits followed / long-tail tokens sold</td><td>${c.exits.toLocaleString()} / ${c.sourceTokens.toLocaleString()}</td></tr>
+    <tr><td>Exit dollars with a complete 24-hour window</td><td>${pct(c.windowComplete)}</td></tr>
+    <tr><td>Sampling rate by seller size</td><td>${DAY.sampling.strata.map((s) => `${esc(s.name)} ${pct(s.p)}`).join(", ")}</td></tr></table>`;
+  const s = DAY.sensitivity;
+  $("#sensitivity").innerHTML = `<h3>Does the answer depend on the method?</h3><table class="kv">
+    <tr><td>Retention with a 1-hour window</td><td>${pct(s.window1h)}</td></tr>
+    <tr><td>Retention with a 6-hour window</td><td>${pct(s.window6h)}</td></tr>
+    <tr><td>Retention with a 24-hour window (headline)</td><td>${pct(s.window24h)}</td></tr>
+    <tr><td>95% bootstrap interval over wallets</td><td>${DAY.rates.retentionCI ? `${pct(DAY.rates.retentionCI[0])}–${pct(DAY.rates.retentionCI[1])}` : "–"}</td></tr></table>
+    <p class="note">FIFO and pro-rata matching give the same totals by construction; they differ only in which sold token gets credit. Top flows under each:</p>
+    <table class="kv">${s.prorataTopPairs.slice(0, 5).map((p) => `<tr><td>${esc(sym(p.src))} → ${esc(sym(p.dst))}</td><td>${fmtUsd(p.fifoUsd)} FIFO · ${fmtUsd(p.prorataUsd)} pro-rata</td></tr>`).join("")}</table>`;
+}
+
+// --- Your flow ---
+$("#wallet-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const addr = $("#wallet-addr").value.trim();
+  const out = $("#wallet-out");
+  if (!addr) { out.innerHTML = `<p class="err">Paste a Solana address first.</p>`; return; }
+  out.innerHTML = `<p class="note">Reading the last 7 days of trades for this wallet…</p>`;
+  try {
+    const r = await fetch(`/api/wallet/${encodeURIComponent(addr)}`);
+    const w = await r.json();
+    if (!r.ok) throw new Error(w.error || "Lookup failed.");
+    if (!w.exits) { out.innerHTML = `<p>This wallet sold no long-tail Solana tokens in the last 7 days (${w.trades} trades seen), so there is no flow to compare.</p>`; return; }
+    const crowd = DAY.rates;
+    out.innerHTML = `<div class="vs">
+      <div><div class="k">Back into long-tail tokens</div><div class="v">${pct(w.retention)}</div><div class="c">crowd ${pct(crowd.retention)}</div></div>
+      <div><div class="k">Median reload</div><div class="v">${mins(w.medianReloadMin)}</div><div class="c">crowd ${mins(DAY.reload.medianMinutes)}</div></div>
+      <div><div class="k">Not redeployed onchain</div><div class="v">${pct(Math.max(0, 1 - w.redeployed))}</div><div class="c">crowd ${pct(crowd.notRedeployed)}</div></div>
+    </div><p>${w.exits} exits worth ${fmtUsd(w.exitUsd)} in the last 7 days${w.truncated ? " (very active wallet: only the most recent 1,500 trades were read)" : ""}. Biggest destinations: ${w.topDestinations.map((d) => `<a href="https://solscan.io/token/${esc(d.token)}" target="_blank" rel="noopener">${esc(d.symbol || d.token.slice(0, 6))}</a> ${fmtUsd(d.usd)}`).join(", ") || "none"}.</p>`;
+  } catch (err) {
+    out.innerHTML = `<p class="err">${esc(err.message)}</p>`;
+  }
+});
+$("#connect").addEventListener("click", async () => {
+  const p = window.phantom?.solana ?? window.solflare ?? window.solana;
+  if (!p?.connect) { $("#wallet-out").innerHTML = `<p class="err">No Solana wallet extension found in this browser. Paste an address instead.</p>`; return; }
+  try {
+    const res = await p.connect();
+    const key = (res?.publicKey ?? p.publicKey)?.toString();
+    if (key) { $("#wallet-addr").value = key; $("#wallet-form").requestSubmit(); }
+  } catch { $("#wallet-out").innerHTML = `<p class="err">The wallet did not share its address. Paste it instead.</p>`; }
+});
+
+// --- Share card (1200x675 PNG) ---
+$("#share").addEventListener("click", () => {
+  const c = document.createElement("canvas");
+  c.width = 1200; c.height = 675;
+  const x = c.getContext("2d");
+  x.fillStyle = "#edf1ef"; x.fillRect(0, 0, 1200, 675);
+  x.strokeStyle = "#17818a"; x.lineWidth = 10; x.lineCap = "round";
+  x.beginPath(); x.moveTo(60, 120); x.bezierCurveTo(300, 120, 300, 220, 560, 220); x.stroke();
+  x.fillStyle = "#102a3a"; x.font = "700 34px Archivo, sans-serif"; x.fillText("Downstream", 60, 80);
+  x.font = "400 26px Archivo, sans-serif"; x.fillStyle = "#44606d"; x.fillText(`Where Solana's exit money went · ${dayLabel(DAY.day)}`, 260, 80);
+  x.fillStyle = "#17818a"; x.font = "700 200px Archivo, sans-serif"; x.fillText(pct(DAY.rates.retention), 56, 430);
+  x.fillStyle = "#102a3a"; x.font = "500 40px Literata, Georgia, serif";
+  wrap(x, `of the ${fmtUsd(DAY.coverage.exitUsdWeighted)} that left long-tail tokens was back in long-tail tokens within 24 hours.`, 60, 500, 1080, 50);
+  x.font = "400 22px Archivo, sans-serif"; x.fillStyle = "#44606d";
+  x.fillText(`Median reload ${mins(DAY.reload.medianMinutes)} · ${pct(DAY.rates.byClass.stock, 1)} into tokenized stocks · ${DAY.coverage.wallets} wallets followed${DAY.final ? "" : " · provisional"}`, 60, 620);
+  x.textAlign = "right"; x.fillText("Data: CoinGecko API", 1140, 620);
+  const a = document.createElement("a");
+  a.download = `downstream-${DAY.day}.png`; a.href = c.toDataURL("image/png"); a.click();
+});
+function wrap(ctx, text, x, y, maxW, lh) {
+  let line = "";
+  for (const word of text.split(" ")) {
+    if (ctx.measureText(line + word).width > maxW && line) { ctx.fillText(line.trim(), x, y); line = ""; y += lh; }
+    line += word + " ";
+  }
+  ctx.fillText(line.trim(), x, y);
+}
+
+let resizeT;
+addEventListener("resize", () => { clearTimeout(resizeT); resizeT = setTimeout(() => DAY && (renderRiver(), renderLag(), renderHistory()), 200); });
+init();

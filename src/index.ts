@@ -90,13 +90,14 @@ export function roundTripPnl(swaps: Swap[], token: string, sellTs: number, sellU
 }
 
 export function computeDayIndex(wallets: WalletInput[], opts: IndexOptions): DayIndex {
+  const isTransit = (t: string) => { const c = classify(t, opts.meta(t)); return c === "major" || c === "lst"; };
   const windowSec = opts.windowSec ?? DAY;
   const d0 = opts.dayStart;
   const d1 = d0 + DAY;
   const exits: ExitRec[] = [];
 
   for (const wi of wallets) {
-    const res = attribute(wi.swaps, { isMoney, windowSec, method: opts.method ?? "fifo" });
+    const res = attribute(wi.swaps, { isMoney, isTransit, windowSec, method: opts.method ?? "fifo" });
     const byLot = new Map<number, Edge[]>();
     for (const e of res.edges) {
       if (e.lag > windowSec) continue;

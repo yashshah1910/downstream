@@ -102,3 +102,32 @@ test("rebuying the same token is an edge to itself", () => {
   const r = attribute([sw(0, "A", SOL, 100), sw(300, SOL, "A", 100)], { isMoney });
   assert.deepEqual(r.edges.map((e) => [e.src, e.dst]), [["A", "A"]]);
 });
+
+const isTransit = (t: string) => t === "WBTC";
+
+test("proceeds parked in a transit asset keep their tag: A->WBTC, WBTC->SOL, SOL->B is A->B", () => {
+  const r = attribute([sw(0, "A", "WBTC", 100), sw(600, "WBTC", SOL, 100), sw(1200, SOL, "B", 100)], { isMoney, isTransit });
+  assert.deepEqual(r.edges.map((e) => [e.src, e.dst, e.usd, e.lag]), [["A", "B", 100, 1200]]);
+  assert.deepEqual(r.lots.map((l) => l.token), ["A"], "selling the parked WBTC is not a separate exit");
+});
+
+test("a transit asset held to the end counts as a move into it", () => {
+  const r = attribute([sw(0, "A", "WBTC", 100)], { isMoney, isTransit });
+  assert.deepEqual(r.edges.map((e) => [e.src, e.dst, e.usd, e.lag]), [["A", "WBTC", 100, 0]]);
+});
+
+test("parked proceeds swapped straight into B go to B, partial releases split", () => {
+  const r = attribute([sw(0, "A", "WBTC", 100), sw(60, "WBTC", "B", 40), sw(120, "WBTC", SOL, 30), sw(180, SOL, "C", 30)], { isMoney, isTransit });
+  const got = r.edges.map((e) => [e.src, e.dst, Math.round(e.usd)]).sort();
+  assert.deepEqual(got, [["A", "B", 40], ["A", "C", 30], ["A", "WBTC", 30]]);
+});
+
+test("parked proceeds released after the window count as held in the transit asset", () => {
+  const r = attribute([sw(0, "A", "WBTC", 100), sw(30 * H, "WBTC", SOL, 100), sw(30 * H + 60, SOL, "B", 100)], { isMoney, isTransit });
+  assert.deepEqual(r.edges.map((e) => [e.src, e.dst, e.usd]), [["A", "WBTC", 100]]);
+});
+
+test("selling WBTC that was never parked is an ordinary exit of WBTC", () => {
+  const r = attribute([sw(0, SOL, "WBTC", 50), sw(60, "WBTC", SOL, 50), sw(120, SOL, "B", 50)], { isMoney, isTransit });
+  assert.deepEqual(r.edges.map((e) => [e.src, e.dst]), [["WBTC", "B"]]);
+});

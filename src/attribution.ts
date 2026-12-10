@@ -34,6 +34,7 @@ export interface Lot {
   firstUseLag: number | null; // seconds from exit to the first redeployment out of this lot
   direct: boolean;
   idx: number;
+  transit?: Map<string, number>; // proceeds currently parked in a transit asset (token -> usd)
 }
 
 export interface Edge {
@@ -54,6 +55,11 @@ export type Method = "fifo" | "prorata";
 
 export interface AttributionOptions {
   isMoney: (token: string) => boolean;
+  /**
+   * Parking assets (majors, LSTs) that proceeds may pass through: selling a memecoin into its WBTC-quoted
+   * pool and then selling the WBTC keeps the memecoin's tag. Held to the end, the amount counts as into M.
+   */
+  isTransit?: (token: string) => boolean;
   windowSec?: number;
   method?: Method;
 }
@@ -139,8 +145,37 @@ export function orderSwaps(swaps: Swap[], isMoney: (t: string) => boolean): Swap
   return [...swaps].sort((a, b) => a.ts - b.ts || rank(a) - rank(b) || a.id.localeCompare(b.id));
 }
 
+const heldEdge = (lot: Lot, token: string, amt: number): Edge => {
+  if (lot.firstUseLag === null) lot.firstUseLag = 0;
+  return { src: lot.token, dst: token, usd: amt, lag: 0, sellTs: lot.ts, sellTx: lot.tx, buyTx: lot.tx, srcDex: lot.dex, dstDex: lot.dex, direct: true, lot: lot.idx };
+};
+
 export function attribute(swaps: Swap[], opts: AttributionOptions): AttributionResult {
   const isMoney = (t: string) => t === MONEY || opts.isMoney(t);
+  const isTransit = opts.isTransit ?? (() => false);
+  // Parked proceeds per transit token, oldest first.
+  const parked = new Map<string, Lot[]>();
+  const park = (lot: Lot, token: string, usd: number) => {
+    lot.transit ??= new Map();
+    lot.transit.set(token, (lot.transit.get(token) ?? 0) + usd);
+    const q = parked.get(token) ?? [];
+    if (!q.includes(lot)) q.push(lot);
+    parked.set(token, q);
+  };
+  /** Release up to `usd` of proceeds parked in `token`, oldest lots first. */
+  const unpark = (token: string, usd: number, onto: (lot: Lot, amt: number) => void): number => {
+    const q = parked.get(token);
+    let left = usd;
+    while (q?.length && left > EPS) {
+      const lot = q[0];
+      const have = lot.transit?.get(token) ?? 0;
+      const amt = Math.min(have, left);
+      if (amt > EPS) onto(lot, amt);
+      left -= amt;
+      if (have - amt <= EPS) { lot.transit!.delete(token); q.shift(); } else lot.transit!.set(token, have - amt);
+    }
+    return usd - left;
+  };
   const windowSec = opts.windowSec ?? DAY;
   const method = opts.method ?? "fifo";
   const { legs, arbTxs } = netTransactions(swaps, isMoney);
@@ -159,6 +194,21 @@ export function attribute(swaps: Swap[], opts: AttributionOptions): AttributionR
     expire(s.ts);
     if (fromMoney && toMoney) continue; // SOL <-> stable: proceeds stay tagged
 
+    if (!fromMoney && toMoney && parked.get(s.from)?.length) {
+      // Selling a transit asset: parked proceeds become spendable again, keeping their original tag.
+      const released = unpark(s.from, s.usd, (lot, amt) => {
+        if (s.ts - lot.ts > windowSec) { edges.push(heldEdge(lot, s.from, amt)); return; } // held through the window
+        lot.remaining += amt;
+        if (!open.includes(lot)) open.push(lot);
+      });
+      if (s.usd - released <= EPS) continue;
+      const rest = s.usd - released;
+      const lot: Lot = { token: s.from, usd: rest, ts: s.ts, tx: s.tx, dex: s.dex ?? null, remaining: rest, firstUseLag: null, direct: false, idx: lots.length };
+      lots.push(lot);
+      open.push(lot);
+      continue;
+    }
+
     if (!fromMoney && toMoney) {
       const lot: Lot = { token: s.from, usd: s.usd, ts: s.ts, tx: s.tx, dex: s.dex ?? null, remaining: s.usd, firstUseLag: null, direct: false, idx: lots.length };
       lots.push(lot);
@@ -167,9 +217,26 @@ export function attribute(swaps: Swap[], opts: AttributionOptions): AttributionR
     }
 
     if (!fromMoney && !toMoney) {
+      // Selling a transit asset directly into B: parked proceeds go to B under their original tag.
+      let usd = s.usd;
+      if (parked.get(s.from)?.length) {
+        usd -= unpark(s.from, s.usd, (lot, amt) => {
+          if (s.ts - lot.ts > windowSec) { edges.push(heldEdge(lot, s.from, amt)); return; } // held through the window
+          if (lot.firstUseLag === null) lot.firstUseLag = s.ts - lot.ts;
+          edges.push({ src: lot.token, dst: s.to, usd: amt, lag: s.ts - lot.ts, sellTs: lot.ts, sellTx: lot.tx, buyTx: s.tx, srcDex: lot.dex, dstDex: s.dex ?? null, direct: false, lot: lot.idx });
+        });
+        if (usd <= EPS) continue;
+      }
+      if (isTransit(s.to) && !isTransit(s.from)) {
+        // Proceeds of A parked in a transit asset (e.g. its pool's WBTC quote): decide later.
+        const lot: Lot = { token: s.from, usd, ts: s.ts, tx: s.tx, dex: s.dex ?? null, remaining: 0, firstUseLag: null, direct: true, idx: lots.length };
+        lots.push(lot);
+        park(lot, s.to, usd);
+        continue;
+      }
       // Direct token-to-token swap: the proceeds of A go straight into B.
-      edges.push({ src: s.from, dst: s.to, usd: s.usd, lag: 0, sellTs: s.ts, sellTx: s.tx, buyTx: s.tx, srcDex: s.dex ?? null, dstDex: s.dex ?? null, direct: true, lot: lots.length });
-      lots.push({ token: s.from, usd: s.usd, ts: s.ts, tx: s.tx, dex: s.dex ?? null, remaining: 0, firstUseLag: 0, direct: true, idx: lots.length });
+      edges.push({ src: s.from, dst: s.to, usd, lag: 0, sellTs: s.ts, sellTx: s.tx, buyTx: s.tx, srcDex: s.dex ?? null, dstDex: s.dex ?? null, direct: true, lot: lots.length });
+      lots.push({ token: s.from, usd, ts: s.ts, tx: s.tx, dex: s.dex ?? null, remaining: 0, firstUseLag: 0, direct: true, idx: lots.length });
       continue;
     }
 
@@ -199,6 +266,11 @@ export function attribute(swaps: Swap[], opts: AttributionOptions): AttributionR
       need -= covered;
     }
     if (need > EPS) freshBuysUsd += need;
+  }
+  // Proceeds still parked at the end (or past the window) went into the transit asset itself.
+  for (const [token, q] of parked) for (const lot of q) {
+    const amt = lot.transit?.get(token) ?? 0;
+    if (amt > EPS) edges.push(heldEdge(lot, token, amt));
   }
   return { lots, edges, skippedArbTxs: arbTxs, freshBuysUsd };
 }
