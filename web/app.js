@@ -307,7 +307,7 @@ function renderMatrix() {
   const lp = DAY.launchpads;
   if (!lp.rows.length) { $("#matrix").innerHTML = ""; return; }
   const color = d3.scaleSequential([0, 0.8], d3.interpolateRgb(css("--paper-2"), css("--river")));
-  const head = `<tr><th></th>${lp.cols.map((c) => `<th class="col">${esc(c === "In transit" ? "Parked in quote asset" : c)}</th>`).join("")}<th class="col">Exits</th></tr>`;
+  const head = `<tr><th></th>${lp.cols.map((c) => `<th class="col">${esc(c === "In transit" ? "Parked" : c)}</th>`).join("")}<th class="col">Exits</th></tr>`;
   // A row needs three different wallets, like every other table; smaller launchpads still count in the river.
   const body = lp.rows.map((r, i) => {
     if (lp.wallets && lp.wallets[i] < 3) return "";
