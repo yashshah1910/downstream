@@ -96,6 +96,9 @@ export async function enrichTokens(db: Db, addrs: string[]): Promise<void> {
     }
   }
 }
+/** Some token names arrive HTML-escaped ("W&amp;K"); the dashboard escapes on output, so store plain text. */
+const unescapeHtml = (v: string | null): string | null =>
+  v == null ? null : v.replace(/&(amp|lt|gt|quot|#39);/g, (_, e) => ({ amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'" })[e as string]!);
 const num = (v: unknown) => { const x = Number(v); return v != null && Number.isFinite(x) ? x : null; };
 
 export interface DaySnapshot extends DayIndex {
@@ -151,7 +154,7 @@ export async function buildDay(db: Db, day: string, enrich = hasProKey(), verify
   const tokens: DaySnapshot["tokens"] = {};
   for (const a of shown) {
     const m = metaMap.get(a);
-    tokens[a] = { symbol: m?.symbol ?? QUOTE[a] ?? LST[a] ?? MAJOR[a] ?? null, name: m?.name ?? null, cls: classify(a, m ?? undefined), fdvUsd: m?.fdvUsd ?? null };
+    tokens[a] = { symbol: unescapeHtml(m?.symbol ?? QUOTE[a] ?? LST[a] ?? MAJOR[a] ?? null), name: unescapeHtml(m?.name ?? null), cls: classify(a, m ?? undefined), fdvUsd: m?.fdvUsd ?? null };
   }
   const lag = (w: string) => fifo.rates.byLag.find((l) => l.within === w)?.retention ?? 0;
   let verification: DaySnapshot["verification"] = null;
