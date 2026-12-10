@@ -34,7 +34,7 @@ export function writeNote(s: DaySnapshot, prev?: { retention: number } | null): 
   const seenTo = s.observedThrough ? new Date(s.observedThrough * 1000).toISOString().slice(11, 16) : null;
   const h = r.horizonHours ?? 24;
   const within = h === 24 ? "Within 24 hours" : h === 1 ? "Within an hour" : `Within ${h} hours`;
-  const horizonNote = s.final ? "" : ` (provisional: measured over exits followed for at least ${h} hours, ${pct(r.horizonCoverage ?? 0)} of exit dollars; trades seen to ${seenTo ?? "now"} UTC)`;
+  const horizonNote = s.final ? "" : ` (provisional: measured over exits followed for at least ${h === 1 ? "an hour" : `${h} hours`}, ${pct(r.horizonCoverage ?? 0)} of exit dollars; trades seen to ${seenTo ?? "now"} UTC)`;
   const ci = r.retentionCI ? ` (95% interval ${pct(r.retentionCI[0])}–${pct(r.retentionCI[1])})` : "";
   const delta = prev ? ` That is ${Math.abs(r.retention - prev.retention) < 0.005 ? "unchanged" : `${r.retention > prev.retention ? "up" : "down"} ${Math.abs((r.retention - prev.retention) * 100).toFixed(1)} points`} from the day before.` : "";
   const m = s.magnets[0], f = s.feeders[0], p = s.pairs[0];

@@ -109,7 +109,7 @@ function renderLede() {
     `Bots and market makers, ${pct(t.exitUsd ? t.botExitUsd / t.exitUsd : 0)} of exit dollars on the tape, are set aside. ` +
     `${examined.toLocaleString()}${smp?.sampled ? ` of ${smp.sampled.toLocaleString()}` : ""} sampled sellers followed.` +
     (showDollars() ? "" : " Dollar figures are estimates until 90% are followed.") +
-    (DAY.final ? "" : ` Provisional: measured over exits followed for at least ${r.horizonHours ?? 24} hours (${pct(r.horizonCoverage ?? 0)} of exit dollars), trades seen to ${seenTo ?? "now"} UTC. The 24-hour figure comes when the window closes.`);
+    (DAY.final ? "" : ` Provisional: measured over exits followed for at least ${(r.horizonHours ?? 24) === 1 ? "an hour" : `${r.horizonHours ?? 24} hours`} (${pct(r.horizonCoverage ?? 0)} of exit dollars), trades seen to ${seenTo ?? "now"} UTC. The 24-hour figure comes when the window closes.`);
   const v = DAY.verification;
   $("#verified").innerHTML = v && v.checked
     ? `<a href="#method">${v.ok} of ${v.checked} sampled trade pairs confirmed onchain</a>`

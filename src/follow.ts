@@ -86,8 +86,14 @@ export function projectedRows(rows: number, coveredSec: number, windowSec: numbe
 export interface FollowPlan { day: string; wallets: string[]; }
 
 /**
- * Which wallets to fetch now for `day`: sampled sellers never fetched (once the day is over), and
- * partial ones whose 48h window has since closed. `force` also fetches during the day (provisional).
+ * While a day's 48-hour window is open, partial follow-ups are topped up this often (one cheap incremental
+ * page per wallet), so a provisional day's headline can move from a 1-hour to a 6- and 12-hour horizon.
+ */
+export const TOPUP_EVERY_SEC = 6 * 3600;
+
+/**
+ * Which wallets to fetch now for `day`: sampled sellers never fetched (once the day is over), partial
+ * ones whose 48h window has since closed, and partial ones last fetched more than TOPUP_EVERY_SEC ago. `force` also fetches during the day (provisional).
  */
 export function planFollow(db: Db, day: string, nowS: number, force = false): FollowPlan {
   const d0 = dayStart(day);
@@ -101,7 +107,7 @@ export function planFollow(db: Db, day: string, nowS: number, force = false): Fo
     if (!isSampled(w, day, usd) || bots.has(w)) continue;
     const f = done.get(w);
     if (!f) wallets.push(w);
-    else if (f.status === "partial" && nowS >= d0 + 2 * DAY + 600) wallets.push(w);
+    else if (f.status === "partial" && (nowS >= d0 + 2 * DAY + 600 || nowS - (f.fetched_until ?? 0) >= TOPUP_EVERY_SEC)) wallets.push(w);
   }
   return { day, wallets };
 }

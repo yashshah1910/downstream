@@ -30,9 +30,17 @@ export async function refreshTokenizedAssets(db: Db, log: (s: string) => void = 
   const stableIds = new Set<string>();
   await categoryIds(STABLE_CATEGORY, stableIds);
   const majorIds = new Set<string>();
+  const majorNames = new Set<string>(); // "symbol|name" of $1B+ coins, for bridged mints CoinGecko lists apart
   for (let page = 1; page <= 2; page++) {
     const rows: any[] = await pro("/coins/markets", { vs_currency: "usd", order: "market_cap_desc", per_page: 250, page });
-    for (const r of rows) if ((r.market_cap ?? 0) >= MAJOR_MCAP_USD) majorIds.add(r.id);
+    for (const r of rows) {
+      if ((r.market_cap ?? 0) < MAJOR_MCAP_USD) continue;
+      // Dollar-priced coins (tokenized treasuries such as BUIDL or USDY) are money; gold coins are tokenized assets.
+      if (r.current_price >= 0.95 && r.current_price <= 1.15) { stableIds.add(r.id); continue; }
+      if (/gold/i.test(r.name ?? "")) { ids.add(r.id); continue; }
+      majorIds.add(r.id);
+      majorNames.add(`${String(r.symbol).toLowerCase()}|${String(r.name).toLowerCase()}`);
+    }
     if (rows.length < 250 || (rows.at(-1)?.market_cap ?? 0) < MAJOR_MCAP_USD) break;
   }
   const list: any[] = await pro("/coins/list", { include_platform: true });
@@ -51,6 +59,10 @@ export async function refreshTokenizedAssets(db: Db, log: (s: string) => void = 
     else if (stableIds.has(c.id)) { upStable.run(mint, c.symbol?.toUpperCase() ?? null, c.name ?? null, c.id, ts); nStable++; }
     else if (majorIds.has(c.id)) { upMajor.run(mint, c.symbol?.toUpperCase() ?? null, c.name ?? null, c.id, ts); nMajor++; }
   }
+  // Bridged copies of $1B+ coins (ZEC on Solana) carry the same symbol and name but no platform link.
+  const unclassed = db.prepare("SELECT address, symbol, name FROM tokens WHERE class IS NULL AND symbol IS NOT NULL AND name IS NOT NULL").all() as any[];
+  const setMajor = db.prepare("UPDATE tokens SET class='major', updated_at=? WHERE address=?");
+  for (const t of unclassed) if (majorNames.has(`${t.symbol.toLowerCase()}|${t.name.toLowerCase()}`)) { setMajor.run(ts, t.address); nMajor++; }
   log(`tokenized assets: ${ids.size} coins in stock/RWA categories, ${n} with a Solana mint; stablecoins: ${nStable} Solana mints; $1B+ coins: ${nMajor} Solana mints`);
   return n;
 }
