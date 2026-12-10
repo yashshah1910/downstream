@@ -3,6 +3,7 @@
 // as money (like USDC) when its coin is in the stablecoins category and not a tokenized asset (gold).
 import type { Db } from "./db.ts";
 import { pro } from "./onchain.ts";
+import { launchpadFromMint } from "./tokens.ts";
 
 export const STOCK_CATEGORIES = [
   "tokenized-stock", "xstocks-ecosystem", "bstocks-ecosystem", "prestocks-ecosystem", "ondo-tokenized-assets",
@@ -36,7 +37,7 @@ export async function refreshTokenizedAssets(db: Db, log: (s: string) => void = 
     for (const r of rows) {
       if ((r.market_cap ?? 0) < MAJOR_MCAP_USD) continue;
       // Dollar-priced coins (tokenized treasuries such as BUIDL or USDY) are money; gold coins are tokenized assets.
-      if (r.current_price >= 0.95 && r.current_price <= 1.15) { stableIds.add(r.id); continue; }
+      if (r.current_price >= 0.95 && r.current_price <= 1.15 && /usd|dollar|treasur|yield/i.test(`${r.symbol} ${r.name}`)) { stableIds.add(r.id); continue; }
       if (/gold/i.test(r.name ?? "")) { ids.add(r.id); continue; }
       majorIds.add(r.id);
       majorNames.add(`${String(r.symbol).toLowerCase()}|${String(r.name).toLowerCase()}`);
@@ -60,9 +61,15 @@ export async function refreshTokenizedAssets(db: Db, log: (s: string) => void = 
     else if (majorIds.has(c.id)) { upMajor.run(mint, c.symbol?.toUpperCase() ?? null, c.name ?? null, c.id, ts); nMajor++; }
   }
   // Bridged copies of $1B+ coins (ZEC on Solana) carry the same symbol and name but no platform link.
-  const unclassed = db.prepare("SELECT address, symbol, name FROM tokens WHERE class IS NULL AND symbol IS NOT NULL AND name IS NOT NULL").all() as any[];
+  // Copycat memecoins do too, so a match also needs no launchpad mint suffix and a pool FDV of $10M+.
+  // Name matches are redone from scratch each refresh (they carry no coingecko_id).
+  db.prepare("UPDATE tokens SET class=NULL WHERE class='major' AND coingecko_id IS NULL").run();
+  const unclassed = db.prepare("SELECT address, symbol, name, fdv_usd FROM tokens WHERE class IS NULL AND symbol IS NOT NULL AND name IS NOT NULL").all() as any[];
   const setMajor = db.prepare("UPDATE tokens SET class='major', updated_at=? WHERE address=?");
-  for (const t of unclassed) if (majorNames.has(`${t.symbol.toLowerCase()}|${t.name.toLowerCase()}`)) { setMajor.run(ts, t.address); nMajor++; }
+  for (const t of unclassed) {
+    if (launchpadFromMint(t.address) || !((t.fdv_usd ?? 0) >= 1e7)) continue;
+    if (majorNames.has(`${t.symbol.toLowerCase()}|${t.name.toLowerCase()}`)) { setMajor.run(ts, t.address); nMajor++; }
+  }
   log(`tokenized assets: ${ids.size} coins in stock/RWA categories, ${n} with a Solana mint; stablecoins: ${nStable} Solana mints; $1B+ coins: ${nMajor} Solana mints`);
   return n;
 }

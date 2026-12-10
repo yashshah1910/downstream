@@ -19,16 +19,17 @@ export const OUT = resolve(ROOT, "web/data");
 export const LATEST_MIN_WALLETS = 200;
 
 /**
- * A followed wallet trading at this pace (trades per day over the part of its 48-hour window seen so far)
- * is automated. It matches the tape rule (150 trades of $25+ in one day). The follow-up keeps fetching up
- * to BOT_ROWS (900 = 450 a day), so the build can show the index at a stricter and a looser pace too.
+ * A followed wallet trading at this pace on day D itself (trades per day over the part of day D seen) is
+ * automated. It matches the tape rule (150 trades of $25+ in one day), and once the day has ended it no
+ * longer depends on when the wallet was fetched. The follow-up keeps fetching up to BOT_ROWS (900), so the
+ * build can show the index at a stricter and a looser pace too.
  */
 export const BOT_TRADES_PER_DAY = 150;
 export const BOT_PACES = [75, 150, 450];
 
-/** Trades a wallet may show in the observed part of its window before it counts as automated. */
+/** Day-D trades a wallet may show, with `observedSec` of day D seen, before it counts as automated. */
 export function botThreshold(perDay: number, observedSec: number): number {
-  return perDay * Math.max(1, Math.min(2 * DAY, observedSec)) / DAY;
+  return perDay * Math.max(3600, Math.min(DAY, observedSec)) / DAY;
 }
 
 export interface WalletInputs {
@@ -66,11 +67,13 @@ export function walletInputs(db: Db, day: string, botPerDay = BOT_TRADES_PER_DAY
     if (usd === undefined || !isSampled(f.wallet, day, usd) || tapeBotSet.has(f.wallet)) continue;
     const h = stratumOf(usd);
     if (f.status === "bot") { botsN[h]++; followBots.push({ usd, h }); continue; }
-    const swaps: Swap[] = (q.all(f.wallet, d0, d0 + 2 * DAY) as any[]).map((r) => ({
+    // Only what the follow-up has seen: tape trades past fetched_until would add edges to an unobserved stretch.
+    const swaps: Swap[] = (q.all(f.wallet, d0, Math.min(d0 + 2 * DAY, f.fetched_until + 1)) as any[]).map((r) => ({
       id: r.id, ts: r.ts, tx: r.tx, pool: r.pool, dex: r.dex, from: r.from_token, to: r.to_token, usd: r.usd,
       fromAmt: r.from_amt, toAmt: r.to_amt, anomalous: !!r.anomalous,
     }));
-    if (swaps.length >= botThreshold(botPerDay, f.fetched_until - d0)) { botsN[h]++; followBots.push({ usd, h }); continue; }
+    const dayTrades = swaps.reduce((a, s) => a + (s.ts < d0 + DAY ? 1 : 0), 0);
+    if (dayTrades >= botThreshold(botPerDay, f.fetched_until - d0)) { botsN[h]++; followBots.push({ usd, h }); continue; }
     followed[h]++;
     inputs.push({ wallet: f.wallet, weight: 1, stratum: h, observedUntil: f.fetched_until, swaps });
   }
