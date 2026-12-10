@@ -172,7 +172,7 @@ function renderRiver() {
   label.append("tspan").attr("class", "node-label").attr("dy", "-0.15em").text((d) => d.name);
   label.append("tspan").attr("class", "node-value").attr("x", lx).attr("dy", "1.25em")
     .text((d) => (showDollars() ? `${fmtUsd(d.value)} · ` : "") + pct(d.value / DAY.coverage.exitUsdWeighted));
-  $("#river-cap").textContent = "Left: the launchpad each sold token trades on. Right: what its sellers bought with the proceeds ${soFar()}. Width is dollars, weighted to stand for all sellers on the tape. Launchpads under 4% are grouped; majors, stocks or staking under 1% are left out here and shown in the matrix below.";
+  $("#river-cap").textContent = `Left: the launchpad each sold token was launched on. Right: what its sellers bought with the proceeds ${DAY.final ? "within 24 hours" : "so far, over every exit (the headline above uses only exits followed for the full horizon)"}. Width is dollars, weighted to stand for all non-bot sellers on the tape. Launchpads under 4% are grouped; majors, stocks or staking under 1% are left out here and shown in the matrix below.`;
 }
 
 function tooltip() {
