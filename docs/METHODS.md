@@ -79,7 +79,8 @@ Only exits of **long-tail** tokens made during day D count. With *w* = 1/p:
 - **Trades under $25**, and trades CoinGecko flags as anomalous (`is_anomalous`), are excluded.
 - **Automated wallets** are excluded (see §2) and reported separately.
 - **The tape only sees the monitored pools.** Sellers of tokens outside the top ~160 pools are not in the frame. Their *destinations*, though, are fully observed, because the wallet follow-up covers every pool.
-- **Hops through pools CoinGecko does not index.** A swap A → B whose B → SOL leg ran through an unindexed pool in the same transaction looks like a purchase of B. Onchain verification catches these: on 10 Dec, 2 of 50 sampled edges were of this kind (and one was a swap into the CASH stablecoin, since reclassified as money). So roughly 4–6% of edges may be routing artefacts.
+- **Hops through pools CoinGecko does not index.** A swap A → B whose B → SOL leg ran through an unindexed pool in the same transaction looks like a purchase of B. Onchain verification catches these: in the first 10 Dec sample, 2 of 50 sampled edges were of this kind (and one was a swap into the CASH stablecoin, since reclassified as money). So roughly 4–6% of edges may be routing artefacts.
+- **Signer is not always the holder.** Some smart-wallet and trading-bot setups have one key sign while a program-owned account holds the tokens. CoinGecko reports the signer as the trader; onchain verification flags these (the reported amount moves, but in an account the signer does not own) and counts them as unconfirmed.
 - **Wallet identity** is the transaction signer. Proceeds sent to a second wallet look like an exit with no redeployment.
 - **Provisional days**: until 24 hours after a day ends, some exits have an incomplete window. The dashboard says what share of exit dollars is complete and labels the day *provisional*.
 

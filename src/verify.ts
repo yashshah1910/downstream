@@ -53,6 +53,14 @@ export function balanceDelta(tx: any, owners: string[], mint: string): number {
   return d;
 }
 
+/** Owners (other than `exclude`) whose balance of `mint` changed by `amount` (within tolerance) in the transaction. */
+export function ownersMoving(tx: any, mint: string, amount: number | null | undefined, exclude: string[]): string[] {
+  if (!amount) return [];
+  const owners = new Set<string>();
+  for (const b of [...(tx?.meta?.preTokenBalances ?? []), ...(tx?.meta?.postTokenBalances ?? [])]) if (b.mint === mint && b.owner && !exclude.includes(b.owner)) owners.add(b.owner);
+  return [...owners].filter((o) => amountMatches(balanceDelta(tx, [o], mint), amount));
+}
+
 export function signedBy(tx: any, wallet: string): boolean {
   return signers(tx).includes(wallet);
 }
@@ -60,7 +68,7 @@ export function signedBy(tx: any, wallet: string): boolean {
 export interface EdgeCheck { ok: boolean; detail: string; }
 
 /** Bumped when the checks change, so cached results from older checks are redone. */
-export const CHECK_VERSION = 2;
+export const CHECK_VERSION = 3;
 export const AMOUNT_TOLERANCE = 0.02;
 
 /** Whether an onchain balance change matches a reported trade amount. Unknown (null) without a reported amount. */
@@ -79,8 +87,13 @@ export async function verifyEdge(e: { wallet: string; src: string; dst: string; 
   if (!signedBy(sell, e.wallet) || !signedBy(buy, e.wallet)) return { ok: false, detail: "wallet did not sign both transactions" };
   const sold = balanceDelta(sell, signers(sell), e.src);
   const bought = balanceDelta(buy, signers(buy), e.dst);
-  if (!(sold < 0)) return { ok: false, detail: `no decrease of the sold token (${sold})` };
-  if (!(bought > 0)) return { ok: false, detail: `no increase of the bought token (${bought})` };
+  // Smart-wallet and bot setups: the signer trades for a token account owned by a program account.
+  const delegated = (tx: any, mint: string, amt: number | null | undefined) => {
+    const o = ownersMoving(tx, mint, amt, signers(tx));
+    return o.length ? `; the reported amount moved in an account owned by ${o[0].slice(0, 6)}…, which the signer trades for but does not own` : "";
+  };
+  if (!(sold < 0)) return { ok: false, detail: `no decrease of the sold token in the signer's accounts${delegated(sell, e.src, e.soldAmt)}` };
+  if (!(bought > 0)) return { ok: false, detail: `no increase of the bought token in the signer's accounts${delegated(buy, e.dst, e.boughtAmt)}` };
   if (buy.blockTime < sell.blockTime) return { ok: false, detail: "buy happened before the sale" };
   if (amountMatches(sold, e.soldAmt) === false) return { ok: false, detail: `sold ${fmtAmt(-sold)} onchain, reported ${fmtAmt(e.soldAmt!)}` };
   if (amountMatches(bought, e.boughtAmt) === false) return { ok: false, detail: `bought ${fmtAmt(bought)} onchain, reported ${fmtAmt(e.boughtAmt!)}` };
