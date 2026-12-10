@@ -35,6 +35,19 @@ export interface Lot {
   direct: boolean;
   idx: number;
   transit?: Map<string, number>; // proceeds currently parked in a transit asset (token -> usd)
+  /** Proceeds parked in a pass-through asset at the sale, and when parts of them were released. */
+  parkedUsd?: number;
+  releases?: { ts: number; usd: number }[];
+}
+
+/**
+ * Proceeds of a lot still parked in a pass-through asset `horizonSec` after the sale: "in transit" at that
+ * horizon. Past the window they are holds (edges), so this is zero from the window on.
+ */
+export function inTransitAt(lot: Lot, horizonSec: number, windowSec: number): number {
+  if (!lot.parkedUsd || horizonSec >= windowSec) return 0;
+  const out = (lot.releases ?? []).filter((r) => r.ts - lot.ts <= horizonSec).reduce((a, r) => a + r.usd, 0);
+  return Math.max(0, lot.parkedUsd - out);
 }
 
 export interface Edge {
@@ -181,6 +194,7 @@ export function attribute(swaps: Swap[], opts: AttributionOptions): AttributionR
   // Parked proceeds per transit token, oldest first.
   const parked = new Map<string, Lot[]>();
   const park = (lot: Lot, token: string, usd: number) => {
+    lot.parkedUsd = (lot.parkedUsd ?? 0) + usd;
     lot.transit ??= new Map();
     lot.transit.set(token, (lot.transit.get(token) ?? 0) + usd);
     const q = parked.get(token) ?? [];
@@ -188,14 +202,14 @@ export function attribute(swaps: Swap[], opts: AttributionOptions): AttributionR
     parked.set(token, q);
   };
   /** Release up to `usd` of proceeds parked in `token`, oldest lots first. */
-  const unpark = (token: string, usd: number, onto: (lot: Lot, amt: number) => void): number => {
+  const unpark = (token: string, usd: number, now: number, onto: (lot: Lot, amt: number) => void): number => {
     const q = parked.get(token);
     let left = usd;
     while (q?.length && left > EPS) {
       const lot = q[0];
       const have = lot.transit?.get(token) ?? 0;
       const amt = Math.min(have, left);
-      if (amt > EPS) onto(lot, amt);
+      if (amt > EPS) { (lot.releases ??= []).push({ ts: now, usd: amt }); onto(lot, amt); }
       left -= amt;
       if (have - amt <= EPS) { lot.transit!.delete(token); q.shift(); } else lot.transit!.set(token, have - amt);
     }
@@ -228,7 +242,7 @@ export function attribute(swaps: Swap[], opts: AttributionOptions): AttributionR
 
     if (!fromMoney && toMoney && parked.get(s.from)?.length) {
       // Selling a transit asset: parked proceeds become spendable again, keeping their original tag.
-      const released = unpark(s.from, s.usd, (lot, amt) => {
+      const released = unpark(s.from, s.usd, s.ts, (lot, amt) => {
         if (s.ts - lot.ts > windowSec) { edges.push(heldEdge(lot, s.from, amt, windowSec)); return; } // held through the window
         lot.remaining += amt;
         reopen(lot);
@@ -252,7 +266,7 @@ export function attribute(swaps: Swap[], opts: AttributionOptions): AttributionR
       // Selling a transit asset directly into B: parked proceeds go to B under their original tag.
       let usd = s.usd;
       if (parked.get(s.from)?.length) {
-        usd -= unpark(s.from, s.usd, (lot, amt) => {
+        usd -= unpark(s.from, s.usd, s.ts, (lot, amt) => {
           if (s.ts - lot.ts > windowSec) { edges.push(heldEdge(lot, s.from, amt, windowSec)); return; } // held through the window
           if (lot.firstUseLag === null) lot.firstUseLag = s.ts - lot.ts;
           edges.push({ src: lot.token, dst: s.to, usd: amt, lag: s.ts - lot.ts, sellTs: lot.ts, sellTx: lot.tx, buyTx: s.tx, srcDex: lot.dex, dstDex: s.dex ?? null, direct: false, lot: lot.idx });

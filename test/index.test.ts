@@ -225,3 +225,21 @@ test("stocks need three wallets to be listed, like magnets", () => {
   close(r.stocks.share, 1);
   assert.equal(r.stocks.top.length, 0);
 });
+
+test("proceeds parked in a pool's quote asset at the horizon are in transit, not idle", () => {
+  const isT = (a: string) => (a === "STOCKx" ? { name: "Stock xStock" } : undefined);
+  // sold into a stock-quoted pool, the stock sold 3h later, SOL into MEME2 at 3h05
+  const w = wallet("w", 1, [sw(0, "SC", "STOCKx", 100), sw(3 * H, "STOCKx", SOL, 100), sw(3 * H + 300, SOL, "MEME2", 100)]);
+  w.observedUntil = D0 + 2 * H; // only 2 hours seen: still parked
+  const r = computeDayIndex([w], { dayStart: D0, meta: isT, bootstrap: 0 });
+  assert.equal(r.rates.horizonHours, 1);
+  close(r.rates.inTransit, 1);
+  close(r.rates.notRedeployed, 0);
+  const j = r.launchpads.cols.indexOf("In transit");
+  close(r.launchpads.usd[0][j], 100);
+
+  w.observedUntil = D0 + 25 * H; // fully seen: the hop is resolved into MEME2
+  const r2 = computeDayIndex([w], { dayStart: D0, meta: isT, bootstrap: 0 });
+  close(r2.rates.inTransit, 0);
+  close(r2.rates.byClass.longtail, 1);
+});
