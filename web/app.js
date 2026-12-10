@@ -116,7 +116,8 @@ function riverData() {
   const lp = DAY.launchpads, total = DAY.coverage.exitUsdWeighted || 1;
   const rowKeep = lp.rows.map((r, i) => lp.exitUsd[i] / total >= 0.04);
   const colTot = lp.cols.map((_, j) => lp.usd.reduce((a, row) => a + row[j], 0));
-  const colKeep = lp.cols.map((c, j) => c in FIXED_COLS ? colTot[j] > 0 : colTot[j] / total >= 0.04);
+  // Fixed destinations under 1% would only stack unreadable labels; the matrix below still shows them.
+  const colKeep = lp.cols.map((c, j) => c in FIXED_COLS ? colTot[j] / total >= 0.01 : colTot[j] / total >= 0.04);
   const rows = [], rowOf = [];
   lp.rows.forEach((r, i) => { const name = rowKeep[i] ? r : "Other launchpads"; if (!rows.includes(name)) rows.push(name); rowOf[i] = rows.indexOf(name); });
   const cols = [], colOf = [];
@@ -164,7 +165,7 @@ function renderRiver() {
   label.append("tspan").attr("class", "node-label").attr("dy", "-0.15em").text((d) => d.name);
   label.append("tspan").attr("class", "node-value").attr("x", lx).attr("dy", "1.25em")
     .text((d) => (showDollars() ? `${fmtUsd(d.value)} · ` : "") + pct(d.value / DAY.coverage.exitUsdWeighted));
-  $("#river-cap").textContent = "Left: the launchpad each sold token trades on. Right: what its sellers bought with the proceeds within 24 hours. Width is dollars, weighted to stand for all sellers on the tape. Launchpads under 4% are grouped.";
+  $("#river-cap").textContent = "Left: the launchpad each sold token trades on. Right: what its sellers bought with the proceeds within 24 hours. Width is dollars, weighted to stand for all sellers on the tape. Launchpads under 4% are grouped; majors, stocks or staking under 1% are left out here and shown in the matrix below.";
 }
 
 function tooltip() {
