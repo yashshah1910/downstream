@@ -98,7 +98,7 @@ function renderLede() {
     `${pct(r.redeployed)} went into any token, ${pct(r.byClass.major)} into majors and ${pct(r.byClass.stock, 1)} into tokenized stocks; ` +
     `${pct(r.notRedeployed)} was not redeployed onchain. Median reload time: ${mins(DAY.reload.medianMinutes)}. ` +
     `Bots and market makers, ${pct(t.exitUsd ? t.botExitUsd / t.exitUsd : 0)} of exit dollars on the tape, are set aside. ` +
-    `${c.wallets.toLocaleString()}${smp?.sampled ? ` of ${smp.sampled.toLocaleString()}` : ""} sampled sellers followed so far, standing for ${Math.round(c.walletsWeighted).toLocaleString()} sellers.` +
+    `${(smp?.followed ?? c.wallets).toLocaleString()}${smp?.sampled ? ` of ${smp.sampled.toLocaleString()}` : ""} sampled sellers followed so far; the ${c.wallets.toLocaleString()} with an exit that day stand for ${Math.round(c.walletsWeighted).toLocaleString()} sellers.` +
     (showDollars() ? "" : " The dollar total appears once 90% of sampled sellers are followed.") +
     (DAY.final ? "" : ` Provisional: ${pct(c.windowComplete)} of exit dollars have a complete 24-hour follow-up so far.`) +
     (DAY.backfill ? " Backfilled day: the token cohort is the pool universe at backfill time." : "");
@@ -313,7 +313,7 @@ function renderMethod() {
     <tr><td>Sellers of long-tail tokens on the pool tape</td><td>${t.sellers.toLocaleString()}</td></tr>
     <tr><td>Their exits on the tape</td><td>${fmtUsd(t.exitUsd)}</td></tr>
     <tr><td>Automated wallets set aside (bots, market makers)</td><td>${t.bots.toLocaleString()} · ${fmtUsd(t.botExitUsd)}</td></tr>
-    <tr><td>Sampled sellers followed through their full trade history</td><td>${c.wallets.toLocaleString()}${DAY.sampling?.sampled ? ` of ${DAY.sampling.sampled.toLocaleString()} (${pct(DAY.sampling.followRate)})` : ""}</td></tr>
+    <tr><td>Sampled sellers followed through their full trade history</td><td>${(DAY.sampling?.followed ?? c.wallets).toLocaleString()}${DAY.sampling?.sampled ? ` of ${DAY.sampling.sampled.toLocaleString()} (${pct(DAY.sampling.followRate)}); ${c.wallets.toLocaleString()} with a long-tail exit that day` : ""}</td></tr>
     <tr><td>Sellers they stand for (weights 1/p, scaled for sampled sellers not followed yet)</td><td>${Math.round(c.walletsWeighted).toLocaleString()}</td></tr>
     <tr><td>Exits followed / long-tail tokens sold</td><td>${c.exits.toLocaleString()} / ${c.sourceTokens.toLocaleString()}</td></tr>
     <tr><td>Exit dollars with a complete 24-hour window</td><td>${pct(c.windowComplete)}</td></tr>
