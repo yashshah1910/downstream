@@ -70,10 +70,11 @@ export function openDb(path = config.dbPath): Db {
     CREATE TABLE IF NOT EXISTS follows (
       wallet     TEXT NOT NULL,
       day        TEXT NOT NULL,     -- UTC day of the exits being followed
-      status     TEXT NOT NULL,     -- 'done' | 'bot' | 'error'
+      status     TEXT NOT NULL,     -- 'partial' (window still open) | 'done' | 'bot'
       rows       INTEGER,
       pages      INTEGER,
       fetched_at INTEGER,
+      fetched_until INTEGER,
       PRIMARY KEY (wallet, day)
     );
 

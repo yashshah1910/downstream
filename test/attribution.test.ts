@@ -52,6 +52,23 @@ test("a routed swap (A->SOL->B in one tx) nets to A->B whatever order the legs a
   assert.equal(r.edges.length, 1);
   assert.deepEqual([r.edges[0].src, r.edges[0].dst, r.edges[0].lag], ["A", "B", 0]);
   close(r.edges[0].usd, 99);
+  assert.equal(r.lots.length, 1, "the $1 of slippage is not a separate exit");
+});
+
+test("a routed exit through a non-money hop (A->PUMP->SOL) is one exit of A, not a buy of PUMP", () => {
+  const r = attribute([sw(0, "A", "PUMP", 100, "r"), sw(0, "PUMP", SOL, 98, "r"), sw(60, SOL, "B", 50)], { isMoney });
+  assert.deepEqual(r.lots.map((l) => [l.token, l.usd]), [["A", 100]]);
+  assert.deepEqual(r.edges.map((e) => [e.src, e.dst, e.usd]), [["A", "B", 50]]);
+});
+
+test("a routed buy through a non-money hop (SOL->PUMP->B) buys B with open proceeds", () => {
+  const r = attribute([sw(0, "A", SOL, 100), sw(30, SOL, "PUMP", 80, "r"), sw(30, "PUMP", "B", 79, "r")], { isMoney });
+  assert.deepEqual(r.edges.map((e) => [e.src, e.dst, Math.round(e.usd), e.lag]), [["A", "B", 79, 30]]);
+});
+
+test("a multi-leg A->X->B with a non-money hop is a direct A->B", () => {
+  const r = attribute([sw(0, "A", "X", 50, "r"), sw(0, "X", "B", 50, "r")], { isMoney });
+  assert.deepEqual(r.edges.map((e) => [e.src, e.dst, e.usd, e.direct]), [["A", "B", 50, true]]);
 });
 
 test("money-to-money swaps keep the proceeds tagged", () => {
@@ -64,6 +81,7 @@ test("a transaction that buys and sells the same token (arbitrage) is ignored", 
   assert.equal(r.edges.length, 0);
   assert.equal(r.lots.length, 0);
   assert.equal(r.skippedArbTxs, 1);
+  close(r.freshBuysUsd, 10);
 });
 
 test("buys before any exit are fresh money, not redeployment", () => {

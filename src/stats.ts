@@ -1,0 +1,58 @@
+// Small, dependency-free statistics helpers used by the index.
+
+/** Weighted median (lower median on ties). Returns null for empty input. */
+export function weightedMedian(values: number[], weights: number[]): number | null {
+  const pts = values.map((v, i) => [v, weights[i]] as const).filter(([, w]) => w > 0).sort((a, b) => a[0] - b[0]);
+  const total = pts.reduce((a, [, w]) => a + w, 0);
+  if (!pts.length || total <= 0) return null;
+  let acc = 0;
+  for (const [v, w] of pts) {
+    acc += w;
+    if (acc >= total / 2) return v;
+  }
+  return pts[pts.length - 1][0];
+}
+
+/** Deterministic PRNG (mulberry32), so bootstrap intervals are reproducible run to run. */
+export function rng(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export function quantile(sorted: number[], q: number): number {
+  if (!sorted.length) return NaN;
+  const pos = (sorted.length - 1) * q;
+  const lo = Math.floor(pos), hi = Math.ceil(pos);
+  return sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo);
+}
+
+/**
+ * Ratio-estimator bootstrap over units (wallets): resample units with replacement, recompute
+ * sum(w*num)/sum(w*den). Returns the 95% percentile interval.
+ */
+export function bootstrapRatio(
+  units: { num: number; den: number; w: number }[],
+  iterations = 1000,
+  seed = 42,
+): [number, number] | null {
+  if (units.length < 2) return null;
+  const r = rng(seed);
+  const stats: number[] = [];
+  for (let i = 0; i < iterations; i++) {
+    let num = 0, den = 0;
+    for (let j = 0; j < units.length; j++) {
+      const u = units[Math.floor(r() * units.length)];
+      num += u.w * u.num;
+      den += u.w * u.den;
+    }
+    if (den > 0) stats.push(num / den);
+  }
+  stats.sort((a, b) => a - b);
+  return [quantile(stats, 0.025), quantile(stats, 0.975)];
+}

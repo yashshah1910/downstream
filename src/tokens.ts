@@ -46,6 +46,7 @@ export const MAJOR: Record<string, string> = {
   METAewgxyPbgwsseH8T16a39CQ5VyVxZi9zXiDPY18m: "MPLX",
   DriFtupJYLTosbwoN8koMbEYSx54aFAVLddWsbksjwg7: "DRIFT",
   SKRbvo6Gf7GondiT3BbTfuRDPqLWei4j2Qy2NPGZhW3: "SKR",
+  pumpCmXqMfrsAkQ5r49WcJnRayYRqmXz6ae8H7H9Dfn: "PUMP", // pump.fun platform token; also a quote asset in PumpSwap pools
 };
 
 /** GeckoTerminal DEX ids that are launchpads (bonding curves or launch pools). */

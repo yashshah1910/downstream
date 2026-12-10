@@ -1,0 +1,295 @@
+// The daily index: turns followed wallets' trades into the headline numbers for one UTC day.
+// Pure with respect to its inputs (a list of followed wallets with weights and their trades),
+// so it is unit-tested on fixtures; `buildDay` in build.ts feeds it from SQLite.
+import { attribute, type Edge, type Lot, type Swap, type Method } from "./attribution.ts";
+import { classify, LAUNCHPAD_DEX, launchpadFromMint, QUOTE, type TokenClass, type TokenMeta } from "./tokens.ts";
+import { bootstrapRatio, weightedMedian } from "./stats.ts";
+
+export const DAY = 86_400;
+const isMoney = (t: string) => Boolean(QUOTE[t]);
+
+export interface WalletInput {
+  wallet: string;
+  weight: number; // 1 / inclusion probability
+  stratum: number;
+  observedUntil: number; // unix s: trades are known up to here
+  swaps: Swap[];
+}
+
+export type DestClass = "same" | "longtail" | "major" | "stock" | "lst";
+export const DEST_CLASSES: DestClass[] = ["longtail", "same", "major", "stock", "lst"];
+
+export interface IndexOptions {
+  dayStart: number;
+  meta: (addr: string) => TokenMeta | undefined;
+  windowSec?: number;
+  method?: Method;
+  bootstrap?: number;
+}
+
+export interface DayIndex {
+  dayStart: number;
+  coverage: {
+    wallets: number;
+    walletsWeighted: number;
+    exits: number;
+    exitUsd: number; // sample, unweighted
+    exitUsdWeighted: number;
+    sourceTokens: number;
+    windowComplete: number; // share of exit USD whose 24h follow window is fully observed
+  };
+  rates: {
+    redeployed: number; // any destination within window
+    retention: number; // back into long-tail tokens (other or same)
+    byClass: Record<DestClass, number>;
+    notRedeployed: number;
+    redeployedCI: [number, number] | null;
+    retentionCI: [number, number] | null;
+    byLag: { within: string; redeployed: number; retention: number }[];
+  };
+  reload: { medianMinutes: number | null; medianMinutesUsd: number | null; lots: number };
+  magnets: Ranked[];
+  feeders: Feeder[];
+  pairs: Pair[];
+  launchpads: { rows: string[]; cols: string[]; usd: number[][]; exitUsd: number[] };
+  stocks: { share: number; usd: number; top: Ranked[] };
+  winnersLosers: { group: string; exitUsd: number; lots: number; retention: number; redeployed: number; medianReloadMin: number | null }[];
+  sources: Record<string, SourceDetail>;
+}
+
+export interface Ranked { token: string; usd: number; wallets: number; sources: number; }
+export interface Feeder { token: string; exitUsd: number; wallets: number; redeployed: number; retention: number; topDest: string | null; }
+export interface Pair { src: string; dst: string; usd: number; wallets: number; medianLagMin: number | null; example: { sellTx: string; buyTx: string } }
+export interface SourceDetail { exitUsd: number; wallets: number; dests: { token: string; cls: DestClass; usd: number; wallets: number }[]; notRedeployedUsd: number; medianReloadMin: number | null; }
+
+function launchpadOf(dex: string | null | undefined, mint: string): string {
+  if (dex && LAUNCHPAD_DEX[dex]) return LAUNCHPAD_DEX[dex];
+  return launchpadFromMint(mint) ?? "Other DEX";
+}
+
+export function destClass(src: string, dst: string, meta: IndexOptions["meta"]): DestClass {
+  if (src === dst) return "same";
+  const c: TokenClass = classify(dst, meta(dst));
+  return c === "quote" ? "lst" : c; // quote cannot be a destination (attribution only emits token buys)
+}
+
+interface ExitRec { wallet: string; w: number; lot: Lot; edges: Edge[]; complete: boolean; pnl: number | null; }
+
+/** Round-trip PnL of an exit, using buys of the same token seen earlier in the window (average cost). */
+export function roundTripPnl(swaps: Swap[], token: string, sellTs: number, sellUsd: number, sellAmt: number | null | undefined): number | null {
+  if (!sellAmt || sellAmt <= 0) return null;
+  let units = 0, cost = 0, soldBefore = 0;
+  for (const s of swaps) {
+    if (s.ts > sellTs) continue;
+    if (s.to === token && s.toAmt) { units += s.toAmt; cost += s.usd; }
+    if (s.from === token && s.ts < sellTs && s.fromAmt) soldBefore += s.fromAmt;
+  }
+  const held = units - soldBefore;
+  if (units <= 0 || held < sellAmt * 0.999) return null; // part of the position was bought before the window
+  return sellUsd - sellAmt * (cost / units);
+}
+
+export function computeDayIndex(wallets: WalletInput[], opts: IndexOptions): DayIndex {
+  const windowSec = opts.windowSec ?? DAY;
+  const d0 = opts.dayStart;
+  const d1 = d0 + DAY;
+  const exits: ExitRec[] = [];
+
+  for (const wi of wallets) {
+    const res = attribute(wi.swaps, { isMoney, windowSec, method: opts.method ?? "fifo" });
+    const byLot = new Map<number, Edge[]>();
+    for (const e of res.edges) {
+      if (e.lag > windowSec) continue;
+      const arr = byLot.get(e.lot) ?? [];
+      arr.push(e);
+      byLot.set(e.lot, arr);
+    }
+    for (const lot of res.lots) {
+      if (lot.ts < d0 || lot.ts >= d1) continue;
+      if (classify(lot.token, opts.meta(lot.token)) !== "longtail") continue;
+      const sellSwap = wi.swaps.find((s) => s.tx === lot.tx && s.from === lot.token);
+      exits.push({
+        wallet: wi.wallet, w: wi.weight, lot, edges: byLot.get(lot.idx) ?? [],
+        complete: wi.observedUntil >= lot.ts + windowSec,
+        pnl: roundTripPnl(wi.swaps, lot.token, lot.ts, lot.usd, sellSwap?.fromAmt),
+      });
+    }
+  }
+
+  const wsum = (f: (x: ExitRec) => number) => exits.reduce((a, x) => a + x.w * f(x), 0);
+  const exitW = wsum((x) => x.lot.usd);
+  const edgeUsd = (x: ExitRec, pred: (e: Edge) => boolean = () => true) => x.edges.filter(pred).reduce((a, e) => a + e.usd, 0);
+  const cls = (e: Edge) => destClass(e.src, e.dst, opts.meta);
+  const isRetained = (e: Edge) => { const c = cls(e); return c === "longtail" || c === "same"; };
+
+  const byClass = Object.fromEntries(DEST_CLASSES.map((c) => [c, exitW ? wsum((x) => edgeUsd(x, (e) => cls(e) === c)) / exitW : 0])) as Record<DestClass, number>;
+  const redeployed = exitW ? wsum((x) => edgeUsd(x)) / exitW : 0;
+  const retention = byClass.longtail + byClass.same;
+
+  // Bootstrap over wallets (the sampling unit), not over exits.
+  const perWallet = new Map<string, { w: number; den: number; any: number; ret: number }>();
+  for (const x of exits) {
+    const u = perWallet.get(x.wallet) ?? { w: x.w, den: 0, any: 0, ret: 0 };
+    u.den += x.lot.usd;
+    u.any += edgeUsd(x);
+    u.ret += edgeUsd(x, isRetained);
+    perWallet.set(x.wallet, u);
+  }
+  const units = [...perWallet.values()];
+  const B = opts.bootstrap ?? 500;
+  const redeployedCI = B > 0 ? bootstrapRatio(units.map((u) => ({ num: u.any, den: u.den, w: u.w })), B, 7) : null;
+  const retentionCI = B > 0 ? bootstrapRatio(units.map((u) => ({ num: u.ret, den: u.den, w: u.w })), B, 11) : null;
+
+  const byLag = [
+    { within: "5m", s: 300 }, { within: "1h", s: 3600 }, { within: "6h", s: 6 * 3600 }, { within: "24h", s: DAY },
+  ].map(({ within, s }) => ({
+    within,
+    redeployed: exitW ? wsum((x) => edgeUsd(x, (e) => e.lag <= s)) / exitW : 0,
+    retention: exitW ? wsum((x) => edgeUsd(x, (e) => e.lag <= s && isRetained(e))) / exitW : 0,
+  }));
+
+  // Reload time: minutes from an exit to its first redeployment into another long-tail token.
+  const reloadVals: number[] = [], reloadW: number[] = [], reloadUsdW: number[] = [];
+  for (const x of exits) {
+    const lt = x.edges.filter((e) => cls(e) === "longtail").map((e) => e.lag);
+    if (!lt.length) continue;
+    reloadVals.push(Math.min(...lt) / 60);
+    reloadW.push(x.w);
+    reloadUsdW.push(x.w * x.lot.usd);
+  }
+
+  // Magnets (destinations, excluding rebuys of the same token), feeders (sources) and pairs.
+  const magnetMap = new Map<string, { usd: number; wallets: Set<string>; sources: Set<string> }>();
+  const pairMap = new Map<string, { src: string; dst: string; usd: number; wallets: Set<string>; lags: number[]; lw: number[]; example: Edge }>();
+  const srcMap = new Map<string, { exitUsd: number; wallets: Set<string>; any: number; ret: number; dests: Map<string, { usd: number; wallets: Set<string> }>; reload: number[]; rw: number[] }>();
+  for (const x of exits) {
+    const s = srcMap.get(x.lot.token) ?? { exitUsd: 0, wallets: new Set(), any: 0, ret: 0, dests: new Map(), reload: [], rw: [] };
+    s.exitUsd += x.w * x.lot.usd;
+    s.wallets.add(x.wallet);
+    s.any += x.w * edgeUsd(x);
+    s.ret += x.w * edgeUsd(x, isRetained);
+    const lt = x.edges.filter((e) => cls(e) === "longtail").map((e) => e.lag);
+    if (lt.length) { s.reload.push(Math.min(...lt) / 60); s.rw.push(x.w); }
+    srcMap.set(x.lot.token, s);
+    for (const e of x.edges) {
+      const d = s.dests.get(e.dst) ?? { usd: 0, wallets: new Set() };
+      d.usd += x.w * e.usd;
+      d.wallets.add(x.wallet);
+      s.dests.set(e.dst, d);
+      if (e.src === e.dst) continue;
+      const m = magnetMap.get(e.dst) ?? { usd: 0, wallets: new Set(), sources: new Set() };
+      m.usd += x.w * e.usd;
+      m.wallets.add(x.wallet);
+      m.sources.add(e.src);
+      magnetMap.set(e.dst, m);
+      const k = `${e.src}>${e.dst}`;
+      const p = pairMap.get(k) ?? { src: e.src, dst: e.dst, usd: 0, wallets: new Set(), lags: [], lw: [], example: e };
+      p.usd += x.w * e.usd;
+      p.wallets.add(x.wallet);
+      p.lags.push(e.lag / 60);
+      p.lw.push(x.w * e.usd);
+      if (e.usd > p.example.usd) p.example = e;
+      pairMap.set(k, p);
+    }
+  }
+  const magnets: Ranked[] = [...magnetMap].map(([token, m]) => ({ token, usd: m.usd, wallets: m.wallets.size, sources: m.sources.size }))
+    .sort((a, b) => b.usd - a.usd).slice(0, 25);
+  const feeders: Feeder[] = [...srcMap].map(([token, s]) => {
+    let top: string | null = null, topUsd = 0;
+    for (const [d, v] of s.dests) if (d !== token && v.usd > topUsd) { top = d; topUsd = v.usd; }
+    return { token, exitUsd: s.exitUsd, wallets: s.wallets.size, redeployed: s.exitUsd ? s.any / s.exitUsd : 0, retention: s.exitUsd ? s.ret / s.exitUsd : 0, topDest: top };
+  }).sort((a, b) => b.exitUsd - a.exitUsd).slice(0, 25);
+  const pairs: Pair[] = [...pairMap.values()].map((p) => ({
+    src: p.src, dst: p.dst, usd: p.usd, wallets: p.wallets.size, medianLagMin: weightedMedian(p.lags, p.lw),
+    example: { sellTx: p.example.sellTx, buyTx: p.example.buyTx },
+  })).sort((a, b) => b.usd - a.usd).slice(0, 40);
+
+  const sources: Record<string, SourceDetail> = {};
+  for (const [token, s] of [...srcMap].sort((a, b) => b[1].exitUsd - a[1].exitUsd).slice(0, 60)) {
+    sources[token] = {
+      exitUsd: s.exitUsd, wallets: s.wallets.size,
+      dests: [...s.dests].map(([d, v]) => ({ token: d, cls: destClass(token, d, opts.meta), usd: v.usd, wallets: v.wallets.size }))
+        .sort((a, b) => b.usd - a.usd).slice(0, 12),
+      notRedeployedUsd: Math.max(0, s.exitUsd - s.any),
+      medianReloadMin: weightedMedian(s.reload, s.rw),
+    };
+  }
+
+  // Launchpad switching: where the exited token traded (its launchpad) x where the money went.
+  const rowsSet = new Map<string, number>();
+  const COLS_TAIL = ["Majors", "Tokenized stocks", "LSTs", "Not redeployed"];
+  const colSet = new Map<string, number>();
+  const cells = new Map<string, number>();
+  for (const x of exits) {
+    const row = launchpadOf(x.lot.dex, x.lot.token);
+    rowsSet.set(row, (rowsSet.get(row) ?? 0) + x.w * x.lot.usd);
+    let used = 0;
+    for (const e of x.edges) {
+      const c = cls(e);
+      const col = c === "major" ? "Majors" : c === "stock" ? "Tokenized stocks" : c === "lst" ? "LSTs" : launchpadOf(e.dstDex, e.dst);
+      if (!COLS_TAIL.includes(col)) colSet.set(col, (colSet.get(col) ?? 0) + x.w * e.usd);
+      cells.set(`${row}|${col}`, (cells.get(`${row}|${col}`) ?? 0) + x.w * e.usd);
+      used += e.usd;
+    }
+    const rest = Math.max(0, x.lot.usd - used);
+    cells.set(`${row}|Not redeployed`, (cells.get(`${row}|Not redeployed`) ?? 0) + x.w * rest);
+  }
+  const rows = [...rowsSet].sort((a, b) => b[1] - a[1]).map(([r]) => r).slice(0, 8);
+  const cols = [...[...colSet].sort((a, b) => b[1] - a[1]).map(([c]) => c).slice(0, 7), ...COLS_TAIL];
+  const launchpads = {
+    rows, cols, exitUsd: rows.map((r) => rowsSet.get(r) ?? 0),
+    usd: rows.map((r) => cols.map((c) => cells.get(`${r}|${c}`) ?? 0)),
+  };
+
+  const stockMap = new Map<string, { usd: number; wallets: Set<string>; sources: Set<string> }>();
+  for (const x of exits) for (const e of x.edges) {
+    if (cls(e) !== "stock") continue;
+    const m = stockMap.get(e.dst) ?? { usd: 0, wallets: new Set(), sources: new Set() };
+    m.usd += x.w * e.usd; m.wallets.add(x.wallet); m.sources.add(e.src);
+    stockMap.set(e.dst, m);
+  }
+  const stockUsd = [...stockMap.values()].reduce((a, m) => a + m.usd, 0);
+
+  const group = (name: string, pred: (x: ExitRec) => boolean) => {
+    const xs = exits.filter(pred);
+    const den = xs.reduce((a, x) => a + x.w * x.lot.usd, 0);
+    const vals: number[] = [], ws: number[] = [];
+    for (const x of xs) {
+      const lt = x.edges.filter((e) => cls(e) === "longtail").map((e) => e.lag);
+      if (lt.length) { vals.push(Math.min(...lt) / 60); ws.push(x.w); }
+    }
+    return {
+      group: name, exitUsd: den, lots: xs.length,
+      redeployed: den ? xs.reduce((a, x) => a + x.w * edgeUsd(x), 0) / den : 0,
+      retention: den ? xs.reduce((a, x) => a + x.w * edgeUsd(x, isRetained), 0) / den : 0,
+      medianReloadMin: weightedMedian(vals, ws),
+    };
+  };
+
+  const completeUsd = wsum((x) => (x.complete ? x.lot.usd : 0));
+  return {
+    dayStart: d0,
+    coverage: {
+      wallets: perWallet.size,
+      walletsWeighted: units.reduce((a, u) => a + u.w, 0),
+      exits: exits.length,
+      exitUsd: exits.reduce((a, x) => a + x.lot.usd, 0),
+      exitUsdWeighted: exitW,
+      sourceTokens: srcMap.size,
+      windowComplete: exitW ? completeUsd / exitW : 0,
+    },
+    rates: { redeployed, retention, byClass, notRedeployed: Math.max(0, 1 - redeployed), redeployedCI, retentionCI, byLag },
+    reload: { medianMinutes: weightedMedian(reloadVals, reloadW), medianMinutesUsd: weightedMedian(reloadVals, reloadUsdW), lots: reloadVals.length },
+    magnets, feeders, pairs, launchpads,
+    stocks: {
+      share: exitW ? stockUsd / exitW : 0, usd: stockUsd,
+      top: [...stockMap].map(([token, m]) => ({ token, usd: m.usd, wallets: m.wallets.size, sources: m.sources.size })).sort((a, b) => b.usd - a.usd).slice(0, 10),
+    },
+    winnersLosers: [
+      group("Sold at a profit", (x) => x.pnl !== null && x.pnl > 0),
+      group("Sold at a loss", (x) => x.pnl !== null && x.pnl <= 0),
+      group("Bought before the window", (x) => x.pnl === null),
+    ],
+    sources,
+  };
+}

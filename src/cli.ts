@@ -4,6 +4,9 @@ import { cycle } from "./collect.ts";
 import { hasProKey } from "./config.ts";
 import { gtLimiter, proLimiter } from "./onchain.ts";
 import { sleep } from "./http.ts";
+import { runFollow } from "./follow.ts";
+import { addDays, dayOf } from "./days.ts";
+import { buildDay, writeSnapshot } from "./build.ts";
 
 const log = (s: string) => console.log(`${new Date().toISOString()} ${s}`);
 const cmd = process.argv[2] ?? "status";
@@ -29,16 +32,58 @@ async function main() {
     case "collect":
       await collectOnce(Number(process.argv[3] ?? 240));
       break;
-    case "loop":
-      for (;;) {
-        try {
-          const r = await collectOnce(300);
-          if (r.polled === 0) await sleep(20_000);
-        } catch (e) {
-          log(`loop error: ${(e as Error).message}`);
-          await sleep(60_000);
+    case "loop": {
+      // Two cooperative loops in one process: the pool tape, and (with a Pro key) wallet follow-ups.
+      const tape = (async () => {
+        for (;;) {
+          try {
+            const r = await collectOnce(300);
+            if (r.polled === 0) await sleep(20_000);
+          } catch (e) {
+            log(`tape error: ${(e as Error).message}`);
+            await sleep(60_000);
+          }
         }
+      })();
+      const follow = (async () => {
+        if (!hasProKey()) return;
+        for (;;) {
+          try {
+            const today = dayOf(Date.now() / 1000);
+            const calls = await runFollow(db, [addDays(today, -2), addDays(today, -1)], log);
+            if (calls) log(`follow: ${calls} calls`);
+          } catch (e) {
+            log(`follow loop error: ${(e as Error).message}`);
+          }
+          await sleep(15 * 60_000);
+        }
+      })();
+      await Promise.all([tape, follow]);
+      break;
+    }
+    case "follow": {
+      // npm run follow -- [day] [--force] [--max N]
+      const args = process.argv.slice(3);
+      const day = args.find((a) => /^\d{4}-\d{2}-\d{2}$/.test(a)) ?? addDays(dayOf(Date.now() / 1000), -1);
+      const maxIdx = args.indexOf("--max");
+      const max = maxIdx >= 0 ? Number(args[maxIdx + 1]) : Infinity;
+      const calls = await runFollow(db, [day], log, args.includes("--force"), max);
+      log(`follow ${day}: ${calls} calls`);
+      break;
+    }
+    case "build": {
+      // npm run build -- [day ...]   (default: the last 3 days)
+      const today = dayOf(Date.now() / 1000);
+      const days = process.argv.slice(3).filter((a) => /^\d{4}-\d{2}-\d{2}$/.test(a));
+      for (const day of days.length ? days : [addDays(today, -2), addDays(today, -1), today]) {
+        const snap = await buildDay(db, day);
+        if (!snap) { log(`build ${day}: no followed wallets yet`); continue; }
+        writeSnapshot(snap);
+        const r = snap.rates;
+        log(`build ${day}: wallets=${snap.coverage.wallets} exits=$${Math.round(snap.coverage.exitUsdWeighted)} redeployed=${(r.redeployed * 100).toFixed(1)}% retention=${(r.retention * 100).toFixed(1)}% reload=${snap.reload.medianMinutes?.toFixed(1)}m final=${snap.final}`);
       }
+      break;
+    }
     case "status": {
       const q = (sql: string) => db.prepare(sql).get() as any;
       const t = q("SELECT COUNT(*) n, COUNT(DISTINCT wallet) w, MIN(ts) a, MAX(ts) b FROM trades");

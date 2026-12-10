@@ -1,0 +1,117 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { computeDayIndex, roundTripPnl, type WalletInput } from "../src/index.ts";
+import type { Swap } from "../src/attribution.ts";
+import { weightedMedian, bootstrapRatio } from "../src/stats.ts";
+import { isSampled, inclusionP, stratumOf, unitHash } from "../src/sample.ts";
+
+const SOL = "So11111111111111111111111111111111111111112";
+const JUP = "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN";
+const D0 = 1_796_860_800; // 2026-12-10T00:00:00Z
+const H = 3600;
+let n = 0;
+const sw = (ts: number, from: string, to: string, usd: number, extra: Partial<Swap> = {}): Swap =>
+  ({ id: `i${++n}`, ts: D0 + ts, tx: `t${n}`, from, to, usd, dex: "pumpswap", ...extra });
+const meta = (a: string) => (a === "STOCKx" ? { name: "Stock xStock" } : undefined);
+const wallet = (w: string, weight: number, swaps: Swap[]): WalletInput => ({ wallet: w, weight, stratum: 0, observedUntil: D0 + 3 * 86400, swaps });
+const close = (a: number, b: number, eps = 1e-9) => assert.ok(Math.abs(a - b) < eps, `${a} != ${b}`);
+
+test("rates are USD-weighted by 1/p and split by destination class", () => {
+  const ws = [
+    // weight 1: $100 exit, $50 into another memecoin, $20 into JUP
+    wallet("w1", 1, [sw(0, "MEME1", SOL, 100), sw(600, SOL, "MEME2", 50), sw(1200, SOL, JUP, 20)]),
+    // weight 3 (sampled at p=1/3): $100 exit, $100 into a tokenized stock
+    wallet("w2", 3, [sw(0, "MEME1", SOL, 100), sw(H, SOL, "STOCKx", 100)]),
+  ];
+  const r = computeDayIndex(ws, { dayStart: D0, meta, bootstrap: 0 });
+  // exits: 100*1 + 100*3 = 400. longtail 50, major 20, stock 300
+  close(r.coverage.exitUsdWeighted, 400);
+  close(r.rates.byClass.longtail, 50 / 400);
+  close(r.rates.byClass.major, 20 / 400);
+  close(r.rates.byClass.stock, 300 / 400);
+  close(r.rates.redeployed, 370 / 400);
+  close(r.rates.retention, 50 / 400);
+  close(r.stocks.share, 300 / 400);
+  assert.equal(r.magnets[0].token, "STOCKx");
+});
+
+test("only exits of long-tail tokens made during the day count", () => {
+  const ws = [wallet("w", 1, [
+    sw(-H, "MEME1", SOL, 999), // the day before
+    sw(0, JUP, SOL, 500), // a major, not long tail
+    sw(10, "MEME1", SOL, 100),
+    sw(86400 + 10, "MEME3", SOL, 777), // next day: its own index
+    sw(20, SOL, "MEME2", 100),
+  ])];
+  const r = computeDayIndex(ws, { dayStart: D0, meta, bootstrap: 0 });
+  assert.equal(r.coverage.exits, 1);
+  close(r.coverage.exitUsdWeighted, 100);
+});
+
+test("rebuying the same token counts toward retention but is not a magnet", () => {
+  const ws = [wallet("w", 1, [sw(0, "MEME1", SOL, 100), sw(60, SOL, "MEME1", 100)])];
+  const r = computeDayIndex(ws, { dayStart: D0, meta, bootstrap: 0 });
+  close(r.rates.byClass.same, 1);
+  close(r.rates.retention, 1);
+  assert.equal(r.magnets.length, 0);
+});
+
+test("lag buckets are cumulative and reload is the first long-tail redeployment", () => {
+  const ws = [wallet("w", 1, [sw(0, "A", SOL, 100), sw(120, SOL, JUP, 25), sw(2 * H, SOL, "B", 25), sw(10 * H, SOL, "C", 50)])];
+  const r = computeDayIndex(ws, { dayStart: D0, meta, bootstrap: 0 });
+  const by = Object.fromEntries(r.rates.byLag.map((l) => [l.within, l.redeployed]));
+  close(by["5m"], 0.25);
+  close(by["1h"], 0.25);
+  close(by["6h"], 0.5);
+  close(by["24h"], 1);
+  assert.equal(r.reload.medianMinutes, 120); // JUP at 2m is a major, so the first long-tail buy is B at 2h
+});
+
+test("window completeness reflects how much of each exit's 24h follow-up was observed", () => {
+  const w = wallet("w", 1, [sw(0, "A", SOL, 100), sw(20 * H, "B", SOL, 300)]);
+  w.observedUntil = D0 + 30 * H; // A's window (to 24h) is complete, B's (to 44h) is not
+  const r = computeDayIndex([w], { dayStart: D0, meta, bootstrap: 0 });
+  close(r.coverage.windowComplete, 0.25);
+});
+
+test("launchpad matrix rows sum to each launchpad's exits", () => {
+  const ws = [wallet("w", 1, [sw(0, "Apump", SOL, 100, { dex: "pump-fun" }), sw(60, SOL, "Bbonk", 40, { dex: "letsbonk-fun" })])];
+  const r = computeDayIndex(ws, { dayStart: D0, meta, bootstrap: 0 });
+  const i = r.launchpads.rows.indexOf("pump.fun");
+  assert.ok(i >= 0);
+  close(r.launchpads.usd[i].reduce((a, b) => a + b, 0), 100);
+  close(r.launchpads.usd[i][r.launchpads.cols.indexOf("bonk.fun")], 40);
+  close(r.launchpads.usd[i][r.launchpads.cols.indexOf("Not redeployed")], 60);
+});
+
+test("round-trip PnL uses average cost of buys seen before the exit", () => {
+  const swaps = [sw(0, SOL, "A", 100, { toAmt: 1000 }), sw(60, SOL, "A", 100, { toAmt: 500 }), sw(120, "A", SOL, 120, { fromAmt: 750 })];
+  // avg cost = 200/1500 per unit; 750 units cost 100; proceeds 120 -> +20
+  close(roundTripPnl(swaps, "A", D0 + 120, 120, 750)!, 20);
+  // selling more than was seen bought means the position predates the window: unknown
+  assert.equal(roundTripPnl(swaps, "A", D0 + 120, 300, 2000), null);
+});
+
+test("weighted median and bootstrap interval", () => {
+  assert.equal(weightedMedian([1, 2, 3], [1, 1, 10]), 3);
+  assert.equal(weightedMedian([5, 1, 3], [1, 1, 1]), 3);
+  assert.equal(weightedMedian([], []), null);
+  const units = Array.from({ length: 200 }, (_, i) => ({ num: i % 2 ? 1 : 0, den: 1, w: 1 }));
+  const [lo, hi] = bootstrapRatio(units, 400, 1)!;
+  assert.ok(lo < 0.5 && hi > 0.5 && hi - lo < 0.2, `${lo}..${hi}`);
+  assert.deepEqual(bootstrapRatio(units, 100, 9), bootstrapRatio(units, 100, 9)); // reproducible
+});
+
+test("sampling is deterministic, stratified and monotone in exit size", () => {
+  assert.equal(stratumOf(10), 0);
+  assert.equal(stratumOf(1000), 1);
+  assert.equal(stratumOf(30_000), 3);
+  assert.equal(inclusionP(30_000), 1);
+  assert.equal(unitHash("w", "2026-12-10"), unitHash("w", "2026-12-10"));
+  let in0 = 0;
+  for (let i = 0; i < 4000; i++) {
+    const w = `wallet${i}`;
+    if (isSampled(w, "2026-12-10", 10)) { in0++; assert.ok(isSampled(w, "2026-12-10", 1000), "a wallet sampled small stays sampled when it grows"); }
+  }
+  assert.ok(Math.abs(in0 / 4000 - inclusionP(10)) < 0.03);
+});

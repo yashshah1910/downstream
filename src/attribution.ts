@@ -7,6 +7,7 @@
 //   - a direct A -> B swap is an edge on its own (lag 0);
 //   - money -> money swaps (SOL <-> USDC) change nothing: proceeds stay tagged;
 //   - a lot still open `windowSec` after it was created is closed as "not redeployed".
+// Multi-leg transactions are first netted (see netTransactions), so routing hops never look like decisions.
 // Proceeds-first is an assumption: the wallet may also hold older SOL. See docs/METHODS.md.
 
 export interface Swap {
@@ -18,6 +19,8 @@ export interface Swap {
   from: string; // token sent
   to: string; // token received
   usd: number;
+  fromAmt?: number | null;
+  toAmt?: number | null;
   anomalous?: boolean;
 }
 
@@ -30,6 +33,7 @@ export interface Lot {
   remaining: number;
   firstUseLag: number | null; // seconds from exit to the first redeployment out of this lot
   direct: boolean;
+  idx: number;
 }
 
 export interface Edge {
@@ -43,6 +47,7 @@ export interface Edge {
   srcDex: string | null;
   dstDex: string | null;
   direct: boolean;
+  lot: number; // index into AttributionResult.lots
 }
 
 export type Method = "fifo" | "prorata";
@@ -63,33 +68,82 @@ export interface AttributionResult {
 const DAY = 86_400;
 const EPS = 1e-9;
 
-/** Transactions that buy and sell the same token in one go (arbitrage, MEV, routing loops) carry no intent. */
-export function arbTxs(swaps: Swap[], isMoney: (t: string) => boolean): Set<string> {
-  const byTx = new Map<string, { in: Set<string>; out: Set<string> }>();
+/** Share of a token's gross flow in one transaction below which its net flow counts as zero (routing hop). */
+const HOP_TOLERANCE = 0.1;
+
+/**
+ * Collapses each transaction to what the wallet actually gave up and got. A routed swap
+ * A -> PUMP -> SOL becomes "sold A"; SOL -> X -> SOL (arbitrage) becomes nothing; A -> X -> B becomes a direct A -> B.
+ * Single-leg transactions pass through untouched.
+ */
+export function netTransactions(swaps: Swap[], isMoney: (t: string) => boolean): { legs: Swap[]; arbTxs: number } {
+  const byTx = new Map<string, Swap[]>();
   for (const s of swaps) {
-    const e = byTx.get(s.tx) ?? { in: new Set(), out: new Set() };
-    e.out.add(s.from);
-    e.in.add(s.to);
-    byTx.set(s.tx, e);
+    if (s.anomalous || !(s.usd > 0)) continue;
+    const arr = byTx.get(s.tx) ?? [];
+    arr.push(s);
+    byTx.set(s.tx, arr);
   }
-  const bad = new Set<string>();
-  for (const [tx, e] of byTx) {
-    for (const t of e.out) if (!isMoney(t) && e.in.has(t)) bad.add(tx);
+  const legs: Swap[] = [];
+  let arbTxs = 0;
+  for (const [tx, group] of byTx) {
+    if (group.length === 1) { legs.push(group[0]); continue; }
+    const flow = new Map<string, { inUsd: number; outUsd: number; inAmt: number; outAmt: number; dex: string | null }>();
+    const f = (t: string) => { let x = flow.get(t); if (!x) { x = { inUsd: 0, outUsd: 0, inAmt: 0, outAmt: 0, dex: null }; flow.set(t, x); } return x; };
+    for (const s of group) {
+      const o = f(s.from); o.outUsd += s.usd; o.outAmt += s.fromAmt ?? 0; o.dex ??= s.dex ?? null;
+      const i = f(s.to); i.inUsd += s.usd; i.inAmt += s.toAmt ?? 0; i.dex ??= s.dex ?? null;
+    }
+    const sent: { t: string; usd: number; amt: number; dex: string | null }[] = [];
+    const got: { t: string; usd: number; amt: number; dex: string | null }[] = [];
+    let hops = 0;
+    for (const [t, x] of flow) {
+      const net = x.inUsd - x.outUsd;
+      const gross = Math.max(x.inUsd, x.outUsd);
+      if (x.inUsd > 0 && x.outUsd > 0 && Math.abs(net) <= HOP_TOLERANCE * gross) { if (!isMoney(t)) hops++; continue; }
+      if (isMoney(t)) continue;
+      if (net < 0) sent.push({ t, usd: -net, amt: Math.max(0, x.outAmt - x.inAmt), dex: x.dex });
+      else got.push({ t, usd: net, amt: Math.max(0, x.inAmt - x.outAmt), dex: x.dex });
+    }
+    if (!sent.length && !got.length) { if (hops) arbTxs++; continue; }
+    const first = group.reduce((a, b) => (a.id < b.id ? a : b));
+    const base = { ts: first.ts, tx, pool: first.pool };
+    const sentUsd = sent.reduce((a, x) => a + x.usd, 0);
+    const gotUsd = got.reduce((a, x) => a + x.usd, 0);
+    const matched = Math.min(sentUsd, gotUsd);
+    let k = 0;
+    // token -> token part: proportional pairing of what was sent with what was received
+    if (matched > 0) for (const a of sent) for (const b of got) {
+      const usd = (matched * a.usd * b.usd) / (sentUsd * gotUsd);
+      legs.push({ ...base, id: `${tx}#${k++}`, dex: b.dex, from: a.t, to: b.t, usd, fromAmt: (a.amt * usd) / a.usd, toAmt: (b.amt * usd) / b.usd });
+    }
+    // what is left on either side went to / came from money (ignore slippage-sized remainders)
+    if (sentUsd - matched > HOP_TOLERANCE * sentUsd) for (const a of sent) {
+      const usd = ((sentUsd - matched) * a.usd) / sentUsd;
+      legs.push({ ...base, id: `${tx}#${k++}`, dex: a.dex, from: a.t, to: MONEY, usd, fromAmt: (a.amt * usd) / a.usd });
+    }
+    if (gotUsd - matched > HOP_TOLERANCE * gotUsd) for (const b of got) {
+      const usd = ((gotUsd - matched) * b.usd) / gotUsd;
+      legs.push({ ...base, id: `${tx}#${k++}`, dex: b.dex, from: MONEY, to: b.t, usd, toAmt: (b.amt * usd) / b.usd });
+    }
   }
-  return bad;
+  return { legs, arbTxs };
 }
 
-/** Order: time, then within a transaction (or same second) exits before buys, so a routed A->SOL->B nets to A->B. */
+/** Placeholder for "some quote asset" in netted legs. */
+export const MONEY = "<money>";
+
+/** Order: time, then within the same second exits before buys. */
 export function orderSwaps(swaps: Swap[], isMoney: (t: string) => boolean): Swap[] {
   const rank = (s: Swap) => (!isMoney(s.from) ? 0 : 1);
   return [...swaps].sort((a, b) => a.ts - b.ts || rank(a) - rank(b) || a.id.localeCompare(b.id));
 }
 
 export function attribute(swaps: Swap[], opts: AttributionOptions): AttributionResult {
-  const { isMoney } = opts;
+  const isMoney = (t: string) => t === MONEY || opts.isMoney(t);
   const windowSec = opts.windowSec ?? DAY;
   const method = opts.method ?? "fifo";
-  const bad = arbTxs(swaps, isMoney);
+  const { legs, arbTxs } = netTransactions(swaps, isMoney);
   const lots: Lot[] = [];
   const open: Lot[] = [];
   const edges: Edge[] = [];
@@ -99,15 +153,14 @@ export function attribute(swaps: Swap[], opts: AttributionOptions): AttributionR
     for (let i = open.length - 1; i >= 0; i--) if (now - open[i].ts > windowSec || open[i].remaining <= EPS) open.splice(i, 1);
   };
 
-  for (const s of orderSwaps(swaps, isMoney)) {
-    if (bad.has(s.tx) || s.anomalous || !(s.usd > 0)) continue;
+  for (const s of orderSwaps(legs, isMoney)) {
     const fromMoney = isMoney(s.from);
     const toMoney = isMoney(s.to);
     expire(s.ts);
     if (fromMoney && toMoney) continue; // SOL <-> stable: proceeds stay tagged
 
     if (!fromMoney && toMoney) {
-      const lot: Lot = { token: s.from, usd: s.usd, ts: s.ts, tx: s.tx, dex: s.dex ?? null, remaining: s.usd, firstUseLag: null, direct: false };
+      const lot: Lot = { token: s.from, usd: s.usd, ts: s.ts, tx: s.tx, dex: s.dex ?? null, remaining: s.usd, firstUseLag: null, direct: false, idx: lots.length };
       lots.push(lot);
       open.push(lot);
       continue;
@@ -115,8 +168,8 @@ export function attribute(swaps: Swap[], opts: AttributionOptions): AttributionR
 
     if (!fromMoney && !toMoney) {
       // Direct token-to-token swap: the proceeds of A go straight into B.
-      lots.push({ token: s.from, usd: s.usd, ts: s.ts, tx: s.tx, dex: s.dex ?? null, remaining: 0, firstUseLag: 0, direct: true });
-      edges.push({ src: s.from, dst: s.to, usd: s.usd, lag: 0, sellTs: s.ts, sellTx: s.tx, buyTx: s.tx, srcDex: s.dex ?? null, dstDex: s.dex ?? null, direct: true });
+      edges.push({ src: s.from, dst: s.to, usd: s.usd, lag: 0, sellTs: s.ts, sellTx: s.tx, buyTx: s.tx, srcDex: s.dex ?? null, dstDex: s.dex ?? null, direct: true, lot: lots.length });
+      lots.push({ token: s.from, usd: s.usd, ts: s.ts, tx: s.tx, dex: s.dex ?? null, remaining: 0, firstUseLag: 0, direct: true, idx: lots.length });
       continue;
     }
 
@@ -131,7 +184,7 @@ export function attribute(swaps: Swap[], opts: AttributionOptions): AttributionR
       if (amt <= EPS) return;
       lot.remaining -= amt;
       if (lot.firstUseLag === null) lot.firstUseLag = s.ts - lot.ts;
-      edges.push({ src: lot.token, dst: s.to, usd: amt, lag: s.ts - lot.ts, sellTs: lot.ts, sellTx: lot.tx, buyTx: s.tx, srcDex: lot.dex, dstDex: s.dex ?? null, direct: false });
+      edges.push({ src: lot.token, dst: s.to, usd: amt, lag: s.ts - lot.ts, sellTs: lot.ts, sellTx: lot.tx, buyTx: s.tx, srcDex: lot.dex, dstDex: s.dex ?? null, direct: false, lot: lot.idx });
     };
     if (method === "fifo") {
       for (const lot of open) {
@@ -147,5 +200,5 @@ export function attribute(swaps: Swap[], opts: AttributionOptions): AttributionR
     }
     if (need > EPS) freshBuysUsd += need;
   }
-  return { lots, edges, skippedArbTxs: bad.size, freshBuysUsd };
+  return { lots, edges, skippedArbTxs: arbTxs, freshBuysUsd };
 }
