@@ -49,6 +49,9 @@ async function init() {
   sel.value = params.get("day") && IDX.days.some((d) => d.day === params.get("day")) ? params.get("day") : IDX.latest;
   sel.addEventListener("change", () => { history.replaceState(null, "", `?day=${sel.value}${location.hash}`); load(sel.value); });
   await load(sel.value);
+  // Sections only reach their final height once data has rendered, so honour deep links now.
+  const target = location.hash && !location.hash.startsWith("#t=") ? document.querySelector(location.hash) : null;
+  if (target) target.scrollIntoView();
 }
 
 async function load(day) {
@@ -77,7 +80,12 @@ function renderLede() {
     `Retention${ci}. ${pct(r.redeployed)} went into any token, ${pct(r.byClass.major)} into majors and ${pct(r.byClass.stock, 1)} into tokenized stocks; ` +
     `${pct(r.notRedeployed)} was not redeployed onchain. Median reload time: ${mins(DAY.reload.medianMinutes)}. ` +
     `Based on ${c.wallets.toLocaleString()} followed wallets standing for ${Math.round(c.walletsWeighted).toLocaleString()} sellers.` +
-    (DAY.final ? "" : ` Provisional: ${pct(c.windowComplete)} of exit dollars have a complete 24-hour follow-up so far.`);
+    (DAY.final ? "" : ` Provisional: ${pct(c.windowComplete)} of exit dollars have a complete 24-hour follow-up so far.`) +
+    (DAY.backfill ? " Backfilled day: the token cohort is the pool universe at backfill time." : "");
+  const v = DAY.verification;
+  $("#verified").innerHTML = v && v.checked
+    ? `<a href="#method">${v.ok} of ${v.checked} sampled sell→buy links confirmed on Solana</a>`
+    : "";
 }
 
 const FIXED_COLS = { "Majors": "major", "Tokenized stocks": "stock", "LSTs": "lst", "Not redeployed": "none" };
@@ -281,8 +289,12 @@ function renderMethod() {
     <tr><td>Exits followed / long-tail tokens sold</td><td>${c.exits.toLocaleString()} / ${c.sourceTokens.toLocaleString()}</td></tr>
     <tr><td>Exit dollars with a complete 24-hour window</td><td>${pct(c.windowComplete)}</td></tr>
     <tr><td>Sampling rate by seller size</td><td>${DAY.sampling.strata.map((s) => `${esc(s.name)} ${pct(s.p)}`).join(", ")}</td></tr></table>`;
+  const v = DAY.verification;
+  const ver = v && v.checked ? `<h3>Checked against Solana</h3>
+    <p>${v.ok} of ${v.checked} randomly sampled sell→buy links were confirmed with <code>getTransaction</code> on a ${esc(v.rpc)}: the trader signed both transactions, the sold token left and the bought token arrived.</p>
+    ${v.failures.length ? `<table class="kv">${v.failures.map((f) => `<tr><td>${txLink(f.sellTx, "sell")} · ${txLink(f.buyTx, "buy")}</td><td>${esc(f.detail)}</td></tr>`).join("")}</table>` : ""}` : "";
   const s = DAY.sensitivity;
-  $("#sensitivity").innerHTML = `<h3>Does the answer depend on the method?</h3><table class="kv">
+  $("#sensitivity").innerHTML = ver + `<h3>Does the answer depend on the method?</h3><table class="kv">
     <tr><td>Retention with a 1-hour window</td><td>${pct(s.window1h)}</td></tr>
     <tr><td>Retention with a 6-hour window</td><td>${pct(s.window6h)}</td></tr>
     <tr><td>Retention with a 24-hour window (headline)</td><td>${pct(s.window24h)}</td></tr>
