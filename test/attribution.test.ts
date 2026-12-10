@@ -113,7 +113,7 @@ test("proceeds parked in a transit asset keep their tag: A->WBTC, WBTC->SOL, SOL
 
 test("a transit asset held to the end counts as a move into it", () => {
   const r = attribute([sw(0, "A", "WBTC", 100)], { isMoney, isTransit });
-  assert.deepEqual(r.edges.map((e) => [e.src, e.dst, e.usd, e.lag]), [["A", "WBTC", 100, 0]]);
+  assert.deepEqual(r.edges.map((e) => [e.src, e.dst, e.usd, e.lag]), [["A", "WBTC", 100, 24 * H]], "a hold is known only when the window closes");
 });
 
 test("parked proceeds swapped straight into B go to B, partial releases split", () => {

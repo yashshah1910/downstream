@@ -26,7 +26,14 @@ export interface IndexOptions {
   windowSec?: number;
   method?: Method;
   bootstrap?: number;
+  /** Force the headline horizon (seconds); by default the longest of 24h/12h/6h/1h observed for half the exit dollars. */
+  horizonSec?: number;
 }
+
+/** Candidate headline horizons, longest first. A provisional day reports the longest one it can support. */
+export const HORIZONS = [86_400, 12 * 3600, 6 * 3600, 3600];
+/** Share of exit dollars that must have been observed for a horizon before it can be the headline. */
+export const HORIZON_MIN_COVERAGE = 0.5;
 
 export interface DayIndex {
   dayStart: number;
@@ -40,13 +47,21 @@ export interface DayIndex {
     windowComplete: number; // share of exit USD whose 24h follow window is fully observed
   };
   rates: {
-    redeployed: number; // any destination within window
+    /**
+     * The headline rates are measured `horizonHours` after each exit, over the exits observed at least that
+     * long (horizonCoverage = their share of exit dollars). 24h with full coverage on a final day; shorter on a
+     * provisional day, so cut-off follow-ups never count as "not redeployed".
+     */
+    horizonHours: number;
+    horizonCoverage: number;
+    redeployed: number; // any destination within the horizon
     retention: number; // back into long-tail tokens (other or same)
     byClass: Record<DestClass, number>;
     notRedeployed: number;
     redeployedCI: [number, number] | null;
     retentionCI: [number, number] | null;
-    byLag: { within: string; redeployed: number; retention: number }[];
+    /** Each bucket is measured over the exits observed for at least that long (coverage: their share of exit dollars). */
+    byLag: { within: string; redeployed: number; retention: number; coverage: number }[];
   };
   reload: { medianMinutes: number | null; medianMinutesUsd: number | null; lots: number };
   magnets: Ranked[];
@@ -77,7 +92,7 @@ export function destClass(src: string, dst: string, meta: IndexOptions["meta"]):
   return c === "quote" ? "lst" : c; // quote cannot be a destination (attribution only emits token buys)
 }
 
-interface ExitRec { wallet: string; w: number; stratum: number; lot: Lot; edges: Edge[]; complete: boolean; pnl: number | null; }
+interface ExitRec { wallet: string; w: number; stratum: number; lot: Lot; edges: Edge[]; complete: boolean; observedSec: number; pnl: number | null; }
 
 /** Units of `token` a transaction gave up, net, across all its legs (a sale split over several pools). */
 export function soldAmount(swaps: Swap[], tx: string, token: string): number | null {
@@ -129,6 +144,7 @@ export function computeDayIndex(wallets: WalletInput[], opts: IndexOptions): Day
       exits.push({
         wallet: wi.wallet, w: wi.weight, stratum: wi.stratum, lot, edges: byLot.get(lot.idx) ?? [],
         complete: wi.observedUntil >= lot.ts + windowSec,
+        observedSec: Math.max(0, Math.min(windowSec, wi.observedUntil - lot.ts)),
         pnl: roundTripPnl(wi.swaps, lot.token, lot.ts, lot.usd, soldAmount(wi.swaps, lot.tx, lot.token)),
       });
     }
@@ -140,18 +156,27 @@ export function computeDayIndex(wallets: WalletInput[], opts: IndexOptions): Day
   const cls = (e: Edge) => destClass(e.src, e.dst, opts.meta);
   const isRetained = (e: Edge) => { const c = cls(e); return c === "longtail" || c === "same"; };
 
-  const byClass = Object.fromEntries(DEST_CLASSES.map((c) => [c, exitW ? wsum((x) => edgeUsd(x, (e) => cls(e) === c)) / exitW : 0])) as Record<DestClass, number>;
-  const redeployed = exitW ? wsum((x) => edgeUsd(x)) / exitW : 0;
+  // Headline horizon: rates measured H after each exit, over exits observed for at least H.
+  const seenFor = (s: number) => exits.filter((x) => x.observedSec >= s);
+  const usdOf = (xs: ExitRec[]) => xs.reduce((a, x) => a + x.w * x.lot.usd, 0);
+  const H = opts.horizonSec ?? HORIZONS.find((h) => exitW > 0 && usdOf(seenFor(h)) / exitW >= HORIZON_MIN_COVERAGE) ?? HORIZONS[HORIZONS.length - 1];
+  const hx = seenFor(H);
+  const hW = usdOf(hx);
+  const inH = (e: Edge) => e.lag <= H;
+  const hsum = (f: (x: ExitRec) => number) => hx.reduce((a, x) => a + x.w * f(x), 0);
+  const byClass = Object.fromEntries(DEST_CLASSES.map((c) => [c, hW ? hsum((x) => edgeUsd(x, (e) => inH(e) && cls(e) === c)) / hW : 0])) as Record<DestClass, number>;
+  const redeployed = hW ? hsum((x) => edgeUsd(x, inH)) / hW : 0;
   const retention = byClass.longtail + byClass.same;
 
   // Bootstrap over wallets (the sampling unit), not over exits, within each sampling stratum.
   const perWallet = new Map<string, { w: number; stratum: number; den: number; any: number; ret: number }>();
   for (const x of exits) {
     const u = perWallet.get(x.wallet) ?? { w: x.w, stratum: x.stratum, den: 0, any: 0, ret: 0 };
-    u.den += x.lot.usd;
-    u.any += edgeUsd(x);
-    u.ret += edgeUsd(x, isRetained);
     perWallet.set(x.wallet, u);
+    if (x.observedSec < H) continue; // counts the wallet, but not toward the headline ratio
+    u.den += x.lot.usd;
+    u.any += edgeUsd(x, inH);
+    u.ret += edgeUsd(x, (e) => inH(e) && isRetained(e));
   }
   const units = [...perWallet.values()];
   const B = opts.bootstrap ?? 500;
@@ -160,11 +185,16 @@ export function computeDayIndex(wallets: WalletInput[], opts: IndexOptions): Day
 
   const byLag = [
     { within: "5m", s: 300 }, { within: "1h", s: 3600 }, { within: "6h", s: 6 * 3600 }, { within: "24h", s: DAY },
-  ].map(({ within, s }) => ({
-    within,
-    redeployed: exitW ? wsum((x) => edgeUsd(x, (e) => e.lag <= s)) / exitW : 0,
-    retention: exitW ? wsum((x) => edgeUsd(x, (e) => e.lag <= s && isRetained(e))) / exitW : 0,
-  }));
+  ].map(({ within, s }) => {
+    const xs = seenFor(s), den = usdOf(xs);
+    const sum = (pred: (e: Edge) => boolean) => xs.reduce((a, x) => a + x.w * edgeUsd(x, pred), 0);
+    return {
+      within,
+      redeployed: den ? sum((e) => e.lag <= s) / den : 0,
+      retention: den ? sum((e) => e.lag <= s && isRetained(e)) / den : 0,
+      coverage: exitW ? den / exitW : 0,
+    };
+  });
 
   // Reload time: minutes from an exit to its first redeployment into another long-tail token.
   const reloadVals: number[] = [], reloadW: number[] = [], reloadUsdW: number[] = [];
@@ -317,7 +347,7 @@ export function computeDayIndex(wallets: WalletInput[], opts: IndexOptions): Day
       sourceTokens: srcMap.size,
       windowComplete: exitW ? completeUsd / exitW : 0,
     },
-    rates: { redeployed, retention, byClass, notRedeployed: Math.max(0, 1 - redeployed), redeployedCI, retentionCI, byLag },
+    rates: { horizonHours: H / 3600, horizonCoverage: exitW ? hW / exitW : 0, redeployed, retention, byClass, notRedeployed: Math.max(0, 1 - redeployed), redeployedCI, retentionCI, byLag },
     reload: { medianMinutes: weightedMedian(reloadVals, reloadW), medianMinutesUsd: weightedMedian(reloadVals, reloadUsdW), lots: reloadVals.length },
     magnets, feeders, pairs, launchpads,
     stocks: {

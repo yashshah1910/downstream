@@ -169,9 +169,10 @@ export function orderSwaps(swaps: Swap[], isMoney: (t: string) => boolean): Swap
   return [...swaps].sort((a, b) => a.ts - b.ts || rank(a) - rank(b) || a.id.localeCompare(b.id));
 }
 
-const heldEdge = (lot: Lot, token: string, amt: number): Edge => {
-  if (lot.firstUseLag === null) lot.firstUseLag = 0;
-  return { src: lot.token, dst: token, usd: amt, lag: 0, sellTs: lot.ts, sellTx: lot.tx, buyTx: lot.tx, srcDex: lot.dex, dstDex: lot.dex, direct: true, lot: lot.idx, held: true };
+/** A hold is only known once the window has closed, so it carries the full window as its lag. */
+const heldEdge = (lot: Lot, token: string, amt: number, windowSec: number): Edge => {
+  if (lot.firstUseLag === null) lot.firstUseLag = windowSec;
+  return { src: lot.token, dst: token, usd: amt, lag: windowSec, sellTs: lot.ts, sellTx: lot.tx, buyTx: lot.tx, srcDex: lot.dex, dstDex: lot.dex, direct: true, lot: lot.idx, held: true };
 };
 
 export function attribute(swaps: Swap[], opts: AttributionOptions): AttributionResult {
@@ -228,7 +229,7 @@ export function attribute(swaps: Swap[], opts: AttributionOptions): AttributionR
     if (!fromMoney && toMoney && parked.get(s.from)?.length) {
       // Selling a transit asset: parked proceeds become spendable again, keeping their original tag.
       const released = unpark(s.from, s.usd, (lot, amt) => {
-        if (s.ts - lot.ts > windowSec) { edges.push(heldEdge(lot, s.from, amt)); return; } // held through the window
+        if (s.ts - lot.ts > windowSec) { edges.push(heldEdge(lot, s.from, amt, windowSec)); return; } // held through the window
         lot.remaining += amt;
         reopen(lot);
       });
@@ -252,7 +253,7 @@ export function attribute(swaps: Swap[], opts: AttributionOptions): AttributionR
       let usd = s.usd;
       if (parked.get(s.from)?.length) {
         usd -= unpark(s.from, s.usd, (lot, amt) => {
-          if (s.ts - lot.ts > windowSec) { edges.push(heldEdge(lot, s.from, amt)); return; } // held through the window
+          if (s.ts - lot.ts > windowSec) { edges.push(heldEdge(lot, s.from, amt, windowSec)); return; } // held through the window
           if (lot.firstUseLag === null) lot.firstUseLag = s.ts - lot.ts;
           edges.push({ src: lot.token, dst: s.to, usd: amt, lag: s.ts - lot.ts, sellTs: lot.ts, sellTx: lot.tx, buyTx: s.tx, srcDex: lot.dex, dstDex: s.dex ?? null, direct: false, lot: lot.idx });
         });
@@ -304,7 +305,7 @@ export function attribute(swaps: Swap[], opts: AttributionOptions): AttributionR
     const amt = lot.transit?.get(token) ?? 0;
     if (amt <= EPS) continue;
     if (opts.observedUntil !== undefined && opts.observedUntil < lot.ts + windowSec) continue;
-    edges.push(heldEdge(lot, token, amt));
+    edges.push(heldEdge(lot, token, amt, windowSec));
   }
   return { lots, edges, skippedArbTxs: arbTxs, freshBuysUsd };
 }

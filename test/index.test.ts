@@ -186,3 +186,21 @@ test("magnets rank long-tail tokens only; holds in a pool's quote asset are not 
   assert.equal(r.magnets.length, 0);
   assert.equal(r.pairs.length, 0);
 });
+
+test("on a provisional day, rates are measured over exits observed for the whole horizon", () => {
+  const a = wallet("a", 1, [sw(0, "A", SOL, 100), sw(10 * H, SOL, "B", 100)]);
+  a.observedUntil = D0 + 25 * H; // A's 24h window complete
+  const b = wallet("b", 1, [sw(20 * H, "C", SOL, 100)]);
+  b.observedUntil = D0 + 25 * H; // C seen for only 5h: not counted as "not redeployed within 24h"
+  const r = computeDayIndex([a, b], { dayStart: D0, meta, bootstrap: 0 });
+  assert.equal(r.rates.horizonHours, 24);
+  close(r.rates.horizonCoverage, 0.5);
+  close(r.rates.retention, 1);
+
+  // When most exit dollars have only a short follow-up, the headline horizon shortens instead.
+  const big = wallet("b", 1, [sw(20 * H, "C", SOL, 300)]);
+  big.observedUntil = D0 + 25 * H;
+  const r2 = computeDayIndex([a, big], { dayStart: D0, meta, bootstrap: 0 });
+  assert.equal(r2.rates.horizonHours, 1);
+  close(r2.rates.retention, 0); // nobody had bought within an hour
+});
