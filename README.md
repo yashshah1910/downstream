@@ -107,7 +107,7 @@ Demo video: to be linked here at submission.
 
 | Time | On screen | Say |
 |---|---|---|
-| 0:00–0:15 | Today, headline sentence | "Yesterday non-bot sellers took $X out of Solana's long-tail tokens. A hundred dashboards show which sector grew. We followed the wallets." |
+| 0:00–0:15 | Today, headline sentence | "Yesterday, X% of the money non-bot sellers took out of Solana's long-tail tokens was back in long-tail tokens within 24 hours. A hundred dashboards show which sector grew. We followed the wallets." |
 | 0:15–0:50 | The river, then the findings | Read the retention number and its interval. Trace the widest band (pump.fun → pump.fun). Point to "not redeployed onchain" and the median reload time. |
 | 0:50–1:25 | Flows: click the top feeder | "Where did this token's sellers go?" Open one row's **sell** and **buy** on Solscan: the same wallet, minutes apart. Scroll to Method: "50 trade pairs, drawn in proportion to dollars, re-checked on Solana: signer, direction and amounts." |
 | 1:25–1:50 | Launchpad matrix, magnets | Launchpad loyalty in one row. The strongest magnet, with how many wallets and source tokens fed it. |
