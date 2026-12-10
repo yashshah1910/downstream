@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,300..800&family=Literata:opsz,wght@7..72,400..600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="styles.css">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M2 10c8 0 8 12 16 12s8-8 12-8' fill='none' stroke='%2317818A' stroke-width='4' stroke-linecap='round'/%3E%3C/svg%3E">
 </head>
 <body>
@@ -37,7 +37,7 @@
         <p id="lede-sub" class="lede-sub"></p>
         <div class="lede-actions">
           <button id="share" type="button" class="btn">Download share card</button>
-          <a id="json-link" class="quiet" href="/api/today.json">Open data (JSON)</a>
+          <a id="json-link" class="quiet" href="data/index.json">Open data (JSON)</a>
           <a id="note-link" class="quiet" href="#">Daily note</a>
           <button id="thread" type="button" class="btn btn-quiet">Copy X thread</button>
           <span id="verified" class="verified"></span>
@@ -126,7 +126,7 @@
         <div id="coverage"></div>
         <div id="sensitivity"></div>
       </div>
-      <p class="note">Full write-up: <a href="/docs/METHODS.md" id="methods-link">docs/METHODS.md</a> in the repository. Edges are links between a wallet's sale and its next purchases, never a claim about intent. Native SOL transfers (for example to an exchange) are not visible, so money that leaves is labelled "not redeployed onchain", not "cashed out".</p>
+      <p class="note">Full write-up: <a href="data/METHODS.md" id="methods-link">docs/METHODS.md</a> in the repository. Edges are links between a wallet's sale and its next purchases, never a claim about intent. Native SOL transfers (for example to an exchange) are not visible, so money that leaves is labelled "not redeployed onchain", not "cashed out".</p>
     </section>
   </main>
 
@@ -137,6 +137,6 @@
 
   <script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/d3-sankey@0.12.3/dist/d3-sankey.min.js"></script>
-  <script type="module" src="/app.js"></script>
+  <script type="module" src="app.js"></script>
 </body>
 </html>

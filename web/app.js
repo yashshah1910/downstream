@@ -33,7 +33,7 @@ async function getJson(url) {
 
 async function init() {
   try {
-    IDX = await getJson("/data/index.json");
+    IDX = await getJson("data/index.json");
   } catch {
     $("#lede").textContent = "No snapshot yet. Run npm run build after the collector has followed some sellers.";
     return;
@@ -55,9 +55,9 @@ async function init() {
 }
 
 async function load(day) {
-  DAY = await getJson(`/data/days/${day}.json`);
-  $("#json-link").href = `/data/days/${day}.json`;
-  $("#note-link").href = `/data/notes/${day}.md`;
+  DAY = await getJson(`data/days/${day}.json`);
+  $("#json-link").href = `data/days/${day}.json`;
+  $("#note-link").href = `data/notes/${day}.md`;
   renderLede();
   renderRiver();
   renderFindings();
@@ -317,7 +317,7 @@ $("#wallet-form").addEventListener("submit", async (e) => {
   if (!addr) { out.innerHTML = `<p class="err">Paste a Solana address first.</p>`; return; }
   out.innerHTML = `<p class="note">Reading the last 7 days of trades for this wallet…</p>`;
   try {
-    const r = await fetch(`/api/wallet/${encodeURIComponent(addr)}`);
+    const r = await fetch(`api/wallet/${encodeURIComponent(addr)}`);
     const w = await r.json();
     if (!r.ok) throw new Error(w.error || "Lookup failed.");
     if (!w.exits) { out.innerHTML = `<p>This wallet sold no long-tail Solana tokens in the last 7 days (${w.trades} trades seen), so there is no flow to compare.</p>`; return; }
@@ -344,7 +344,7 @@ $("#connect").addEventListener("click", async () => {
 $("#thread").addEventListener("click", async () => {
   const btn = $("#thread");
   try {
-    const r = await fetch(`/data/notes/${DAY.day}.thread.txt`, { cache: "no-cache" });
+    const r = await fetch(`data/notes/${DAY.day}.thread.txt`, { cache: "no-cache" });
     if (!r.ok) throw new Error();
     await navigator.clipboard.writeText(await r.text());
     btn.textContent = "Thread copied";

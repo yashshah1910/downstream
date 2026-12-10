@@ -1,14 +1,14 @@
 // Command line entry: collect | loop | follow | build | verify | status
 import { openDb } from "./db.ts";
 import { backfillDay, cycle } from "./collect.ts";
-import { hasProKey } from "./config.ts";
+import { hasProKey, ROOT } from "./config.ts";
 import { gtLimiter, proLimiter } from "./onchain.ts";
 import { sleep } from "./http.ts";
 import { runFollow } from "./follow.ts";
 import { addDays, dayOf } from "./days.ts";
 import { buildDay, writeSnapshot, fearGreed, OUT } from "./build.ts";
 import { writeNote } from "./report.ts";
-import { mkdirSync, writeFileSync, readFileSync } from "node:fs";
+import { mkdirSync, writeFileSync, readFileSync, copyFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 const log = (s: string) => console.log(`${new Date().toISOString()} ${s}`);
@@ -96,6 +96,8 @@ async function main() {
         const r = snap.rates;
         log(`build ${day}: wallets=${snap.coverage.wallets} exits=$${Math.round(snap.coverage.exitUsdWeighted)} redeployed=${(r.redeployed * 100).toFixed(1)}% retention=${(r.retention * 100).toFixed(1)}% reload=${snap.reload.medianMinutes?.toFixed(1)}m final=${snap.final}`);
       }
+      // Ship the method note with the snapshots so a static copy of web/ is self-contained.
+      copyFileSync(resolve(ROOT, "docs/METHODS.md"), resolve(OUT, "METHODS.md"));
       break;
     }
     case "status": {
