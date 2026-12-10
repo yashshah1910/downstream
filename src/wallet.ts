@@ -29,7 +29,7 @@ export async function walletFlow(db: Db, wallet: string): Promise<unknown> {
   } while (cursor && ++pages < 5);
   const meta = tokenMetaMap(db);
   const m = (a: string) => meta.get(a) ?? undefined;
-  const r = attribute(swaps, { isMoney: (t) => classify(t, m(t)) === "quote", isTransit: (t) => ["major", "lst"].includes(classify(t, m(t))) });
+  const r = attribute(swaps, { isMoney: (t) => classify(t, m(t)) === "quote", isTransit: (t) => ["major", "lst", "stock"].includes(classify(t, m(t))) });
   const lots = r.lots.filter((l) => classify(l.token, m(l.token)) === "longtail");
   const lotIdx = new Set(lots.map((l) => l.idx));
   const edges = r.edges.filter((e) => lotIdx.has(e.lot));

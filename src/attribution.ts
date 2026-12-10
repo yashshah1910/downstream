@@ -49,6 +49,8 @@ export interface Edge {
   dstDex: string | null;
   direct: boolean;
   lot: number; // index into AttributionResult.lots
+  /** Proceeds that stayed in a pass-through asset (a pool's WBTC or stock quote) to the end of the window. */
+  held?: boolean;
 }
 
 /**
@@ -66,6 +68,11 @@ export interface AttributionOptions {
   isTransit?: (token: string) => boolean;
   windowSec?: number;
   method?: Method;
+  /**
+   * Trades are known up to here (unix s). Proceeds still parked in a pass-through asset when observation
+   * ends before their window closes are undecided: they become neither a hold nor a purchase yet.
+   */
+  observedUntil?: number;
 }
 
 export interface AttributionResult {
@@ -164,7 +171,7 @@ export function orderSwaps(swaps: Swap[], isMoney: (t: string) => boolean): Swap
 
 const heldEdge = (lot: Lot, token: string, amt: number): Edge => {
   if (lot.firstUseLag === null) lot.firstUseLag = 0;
-  return { src: lot.token, dst: token, usd: amt, lag: 0, sellTs: lot.ts, sellTx: lot.tx, buyTx: lot.tx, srcDex: lot.dex, dstDex: lot.dex, direct: true, lot: lot.idx };
+  return { src: lot.token, dst: token, usd: amt, lag: 0, sellTs: lot.ts, sellTx: lot.tx, buyTx: lot.tx, srcDex: lot.dex, dstDex: lot.dex, direct: true, lot: lot.idx, held: true };
 };
 
 export function attribute(swaps: Swap[], opts: AttributionOptions): AttributionResult {
@@ -291,10 +298,13 @@ export function attribute(swaps: Swap[], opts: AttributionOptions): AttributionR
     }
     if (need > EPS) freshBuysUsd += need;
   }
-  // Proceeds still parked at the end (or past the window) went into the transit asset itself.
+  // Proceeds still parked when the window closed went into the transit asset itself (held).
+  // If observation ends before the window closes, they are undecided and produce no edge yet.
   for (const [token, q] of parked) for (const lot of q) {
     const amt = lot.transit?.get(token) ?? 0;
-    if (amt > EPS) edges.push(heldEdge(lot, token, amt));
+    if (amt <= EPS) continue;
+    if (opts.observedUntil !== undefined && opts.observedUntil < lot.ts + windowSec) continue;
+    edges.push(heldEdge(lot, token, amt));
   }
   return { lots, edges, skippedArbTxs: arbTxs, freshBuysUsd };
 }

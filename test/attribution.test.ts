@@ -165,3 +165,10 @@ test("without token amounts the USD test still applies", () => {
   ];
   assert.deepEqual(attribute(legs, { isMoney }).lots.map((l) => l.token), ["A"]);
 });
+
+test("proceeds still parked when observation ends inside the window are undecided, not a hold", () => {
+  const open = attribute([sw(0, "A", "WBTC", 100)], { isMoney, isTransit, observedUntil: 2 * H });
+  assert.equal(open.edges.length, 0);
+  const closed = attribute([sw(0, "A", "WBTC", 100)], { isMoney, isTransit, observedUntil: 25 * H });
+  assert.deepEqual(closed.edges.map((e) => [e.dst, e.held]), [["WBTC", true]]);
+});

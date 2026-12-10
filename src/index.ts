@@ -105,14 +105,16 @@ export function roundTripPnl(swaps: Swap[], token: string, sellTs: number, sellU
 
 export function computeDayIndex(wallets: WalletInput[], opts: IndexOptions): DayIndex {
   const isMoney = (t: string) => classify(t, opts.meta(t)) === "quote"; // SOL and stablecoins
-  const isTransit = (t: string) => { const c = classify(t, opts.meta(t)); return c === "major" || c === "lst"; };
+  // Pass-through assets: majors, LSTs and tokenized stocks often quote a long-tail pool (QEPE/cbBTC,
+  // SC/SPCXx). Proceeds landing in them keep their tag; only a hold to the end of the window is a move into them.
+  const isTransit = (t: string) => { const c = classify(t, opts.meta(t)); return c === "major" || c === "lst" || c === "stock"; };
   const windowSec = opts.windowSec ?? DAY;
   const d0 = opts.dayStart;
   const d1 = d0 + DAY;
   const exits: ExitRec[] = [];
 
   for (const wi of wallets) {
-    const res = attribute(wi.swaps, { isMoney, isTransit, windowSec, method: opts.method ?? "fifo" });
+    const res = attribute(wi.swaps, { isMoney, isTransit, windowSec, method: opts.method ?? "fifo", observedUntil: wi.observedUntil });
     const byLot = new Map<number, Edge[]>();
     for (const e of res.edges) {
       if (e.lag > windowSec) continue;
@@ -192,12 +194,7 @@ export function computeDayIndex(wallets: WalletInput[], opts: IndexOptions): Day
       d.usd += x.w * e.usd;
       d.wallets.add(x.wallet);
       s.dests.set(e.dst, d);
-      if (e.src === e.dst) continue;
-      const m = magnetMap.get(e.dst) ?? { usd: 0, wallets: new Set(), sources: new Set() };
-      m.usd += x.w * e.usd;
-      m.wallets.add(x.wallet);
-      m.sources.add(e.src);
-      magnetMap.set(e.dst, m);
+      if (e.src === e.dst || e.held) continue;
       const k = `${e.src}>${e.dst}`;
       const p = pairMap.get(k) ?? { src: e.src, dst: e.dst, usd: 0, wallets: new Set(), lags: [], lw: [], example: e };
       p.usd += x.w * e.usd;
@@ -206,13 +203,19 @@ export function computeDayIndex(wallets: WalletInput[], opts: IndexOptions): Day
       p.lw.push(x.w * e.usd);
       if (e.usd > p.example.usd) p.example = e;
       pairMap.set(k, p);
+      if (cls(e) !== "longtail") continue; // magnets are long-tail tokens; majors and stocks have their own views
+      const m = magnetMap.get(e.dst) ?? { usd: 0, wallets: new Set(), sources: new Set() };
+      m.usd += x.w * e.usd;
+      m.wallets.add(x.wallet);
+      m.sources.add(e.src);
+      magnetMap.set(e.dst, m);
     }
   }
   const magnets: Ranked[] = [...magnetMap].map(([token, m]) => ({ token, usd: m.usd, wallets: m.wallets.size, sources: m.sources.size }))
     .filter((m) => m.wallets >= MIN_WALLETS).sort((a, b) => b.usd - a.usd).slice(0, 25);
   const feeders: Feeder[] = [...srcMap].map(([token, s]) => {
     let top: string | null = null, topUsd = 0;
-    for (const [d, v] of s.dests) if (d !== token && v.usd > topUsd) { top = d; topUsd = v.usd; }
+    for (const [d, v] of s.dests) if (d !== token && destClass(token, d, opts.meta) === "longtail" && v.usd > topUsd) { top = d; topUsd = v.usd; }
     return { token, exitUsd: s.exitUsd, wallets: s.wallets.size, redeployed: s.exitUsd ? s.any / s.exitUsd : 0, retention: s.exitUsd ? s.ret / s.exitUsd : 0, topDest: top };
   }).filter((f) => f.wallets >= MIN_WALLETS).sort((a, b) => b.exitUsd - a.exitUsd).slice(0, 25);
   const pairs: Pair[] = [...pairMap.values()].filter((p) => p.wallets.size >= MIN_WALLETS).map((p) => ({

@@ -168,3 +168,21 @@ test("a coin in CoinGecko's stablecoins category is money, not a destination", (
   close(r.rates.byClass.longtail, 1);
   assert.equal(r.coverage.exits, 1);
 });
+
+test("a tokenized stock that only quotes the sold token's pool is a pass-through, not a destination", () => {
+  // SC trades only against a stock: sold into it, the stock sold for SOL minutes later, SOL into MEME2
+  const ws = ["a", "b", "c"].map((w) => wallet(w, 1, [sw(0, "SC", "STOCKx", 100), sw(120, "STOCKx", SOL, 100), sw(300, SOL, "MEME2", 100)]));
+  const r = computeDayIndex(ws, { dayStart: D0, meta, bootstrap: 0 });
+  close(r.stocks.share, 0);
+  close(r.rates.byClass.longtail, 1);
+  assert.deepEqual(r.magnets.map((m) => m.token), ["MEME2"]);
+  assert.deepEqual(r.pairs.map((p) => [p.src, p.dst]), [["SC", "MEME2"]]);
+});
+
+test("magnets rank long-tail tokens only; holds in a pool's quote asset are not flows", () => {
+  const ws = ["a", "b", "c"].map((w) => wallet(w, 1, [sw(0, "MEME1", JUP, 100)])); // sold into a JUP-quoted pool, kept the JUP
+  const r = computeDayIndex(ws, { dayStart: D0, meta, bootstrap: 0 });
+  close(r.rates.byClass.major, 1);
+  assert.equal(r.magnets.length, 0);
+  assert.equal(r.pairs.length, 0);
+});

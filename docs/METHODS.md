@@ -42,7 +42,7 @@ Each wallet's trades are processed in time order (`src/attribution.ts`).
 3. **Selling a token for money opens a lot**: $X of proceeds tagged with the sold token and the time.
 4. **Buying a token with money spends open lots, oldest first (FIFO).** Each spend is an *edge*: sold token → bought token, dollars, lag, and the two transaction signatures. Buys with no open lot are "fresh money" and are not counted.
 5. **A direct token-to-token swap** is an edge with zero lag.
-6. **Proceeds can pass through majors and liquid staking tokens.** Some memecoins trade against WBTC or PUMP rather than SOL. Selling into such a pool parks the proceeds in WBTC; when that WBTC is later sold, the money keeps the memecoin's tag. Proceeds still parked at the end of the window count as a move into that major.
+6. **Proceeds can pass through majors, liquid staking tokens and tokenized stocks.** Some long-tail tokens trade against WBTC, PUMP or a stock token (SC only trades against SPCXx) rather than SOL. Selling into such a pool parks the proceeds there; when the parked asset is later sold, the money keeps the original tag. Proceeds still parked when the window closes count as a *hold* in that asset: they enter the class split (majors, stocks) but never the magnets or the flows table, since the seller's router, not the seller, chose the quote asset. On a provisional day, parked proceeds whose window is still open are undecided and count nowhere yet.
 7. **Money-to-money swaps** (SOL ↔ USDC) leave the tag untouched.
 8. **A lot still unspent 24 hours after the sale** is closed as *not redeployed onchain*.
 
@@ -65,7 +65,7 @@ Only exits of **long-tail** tokens made during day D count. With *w* = 1/p:
 - **Redeployment rate** = the same with edges into any token.
 - **Not redeployed onchain** = 1 − redeployment rate.
 - **Reload time** = for each exit with a long-tail redeployment, the minutes to the first one. The median is reported per exit (each weighted by w) and per dollar.
-- **Magnets** = destinations ranked by weighted dollars in from *other* tokens, with the number of wallets and source tokens. Magnets, feeders and pairs are listed only when at least **three different wallets** make them up; one wallet's trade is an anecdote.
+- **Magnets** = long-tail destinations ranked by weighted dollars in from *other* tokens (majors and stocks have their own views), with the number of wallets and source tokens. Magnets, feeders and pairs are listed only when at least **three different wallets** make them up; one wallet's trade is an anecdote.
 - **Launchpad matrix** = the launchpad of the sold token's pool (`pool_dex`: pump.fun and PumpSwap count as pump.fun; also bonk.fun, Bags, Meteora DBC, LaunchLab, Moonit and others) against where its proceeds went.
 - **Winners vs losers** = an exit counts as a profit or a loss when the wallet's buys of that token appear earlier in the window. Average cost of those buys is compared with the sale proceeds, with the amount sold summed over every leg of the sale's transaction. Positions opened before the window are shown as their own group. Because profit and loss can only be known for same-window round trips, those two groups are same-day traders and should be compared with each other, not with the third group. Each group carries a bootstrap interval, and the dashboard states a difference only when both groups have at least 10 wallets and the intervals do not overlap.
 
