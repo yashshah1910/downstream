@@ -8,15 +8,15 @@ We followed the wallets. 🧵
 
 How fast: the median seller who reloaded did it in 12 min (counting only reloads within an hour).
 
-Within an hour: bought majors 0%, bought tokenized stocks 0.2%, parked in a pool's quote asset 8%, not redeployed onchain 51%.
+Within an hour: bought majors 0%, bought tokenized stocks 0.3%, not yet moved on from a pool's quote asset 8%, not redeployed onchain 51%.
 
 ---
 
-Strongest magnet: $TWO, pulling $83k of other tokens' exit money from 44 wallets that had sold 59 different tokens.
+Strongest magnet: $TWO, pulling ~$85k of other tokens' exit money from 44 wallets that had sold 59 different tokens.
 
 ---
 
-Winners vs losers (sellers who bought within the window): at a profit, 46% went back into the trenches; at a loss, 52%.
+Winners vs losers (sellers who bought within the window): 45% at a profit, 52% at a loss. Not clearly different: taking a loss didn't drive people out.
 
 ---
 

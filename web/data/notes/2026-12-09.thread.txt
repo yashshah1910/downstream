@@ -1,23 +1,27 @@
 Where did Solana's exit money go on 9 Dec 2026?
 
-Within 24 hours, 80% of what non-bot sellers took out of long-tail tokens was back in long-tail tokens. (provisional) Depending on where the bot line is drawn, 75%–83%.
+Within 24 hours, 79% of what non-bot sellers took out of long-tail tokens was back in long-tail tokens. (provisional) Depending on where the bot line is drawn, 74%–82%.
 
 We followed the wallets. 🧵
 
 ---
 
-How fast: the median seller who reloaded did it in 31 min.
+How fast: the median seller who reloaded did it in 33 min.
 
-Within 24 hours: bought majors 1%, bought tokenized stocks 0.5%, parked in a pool's quote asset 3%, not redeployed onchain 16%.
-
----
-
-Strongest magnet: $TWO, pulling $218k of other tokens' exit money from 233 wallets that had sold 278 different tokens.
+Within 24 hours: bought majors 1%, bought tokenized stocks 0.6%, parked in a pool's quote asset 3%, not redeployed onchain 17%.
 
 ---
 
-Winners vs losers (sellers who bought within the window): at a profit, 87% went back into the trenches; at a loss, 91%.
+Strongest magnet: $TWO, pulling ~$225k of other tokens' exit money from 284 wallets that had sold 310 different tokens.
 
 ---
 
-Built on @coingecko_api onchain trades: each flow links two Solana trades by the same wallet; 47/50 pairs, sampled by dollars, were confirmed onchain. Method and open data in the repo. @superteam
+Winners vs losers (sellers who bought within the window): 87% at a profit, 91% at a loss. Not clearly different: taking a loss didn't drive people out.
+
+---
+
+The typical seller is stickier than the typical dollar: the median seller put 97% of their exits back into long-tail tokens within 24 hours, against 79% of all exit dollars.
+
+---
+
+Built on @coingecko_api onchain trades: each flow links two Solana trades by the same wallet; 48/50 pairs, sampled by dollars, were confirmed onchain. Method and open data in the repo. @superteam
