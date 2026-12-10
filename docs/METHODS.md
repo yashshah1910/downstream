@@ -1,0 +1,86 @@
+# Methods: how sellers are matched to what they buy next
+
+Downstream answers one question each day: **of the dollars that sellers took out of long-tail Solana tokens, how much was back in long-tail tokens within 24 hours, and where did it go?** This note explains how that number is made, what it includes, and what it leaves out.
+
+## 1. The sampling frame: the pool tape
+
+Every 15 minutes the collector pulls all trades of at least $25 from each pool in a *monitored universe*, using CoinGecko's `GET /onchain/networks/solana/pools/{pool}/trades/range` with a cursor. The range endpoint starts where the last poll stopped, so the tape has no gaps.
+
+The universe is refreshed every 30 minutes. It holds the top Solana pools by 24-hour volume plus trending pools (`/onchain/networks/solana/pools`, `/trending_pools`): about 160 pools. Pools where both sides are money (SOL/USDC) are skipped.
+
+A **seller** on day D is a wallet (the transaction signer, `tx_from_address`) that sold a long-tail token on the tape during D (UTC).
+
+Backfilled days use the same range endpoint for the pools in the universe *at backfill time*. Tokens that had already died before then are missing, so backfilled days are flagged and drawn hollow on the history chart.
+
+## 2. Which sellers are followed
+
+Following every seller would cost too many API calls, so a stratified sample is drawn. The strata are set by the seller's long-tail exits on the tape that day:
+
+| Stratum | Inclusion probability *p* |
+|---|---|
+| under $250 | 15% |
+| $250 – $2.5k | 50% |
+| $2.5k – $25k | 100% |
+| over $25k | 100% |
+
+Selection is deterministic: a wallet is in the sample when `sha256(wallet | day)` mapped to [0, 1) is below *p*. Because *p* only rises with size, a wallet sampled early in the day stays sampled if its exits grow. Every followed wallet carries the weight **1/p** (a Horvitz–Thompson estimator), so the published dollar figures estimate what *all* tape sellers did, not just the sample.
+
+**Automated wallets** are set aside and counted separately: wallets with 150 or more $25+ trades on the tape in one day, or 900 or more trades in their 48-hour follow-up window. Market makers, arbitrage and sniper bots fall here. The coverage table shows how many there were and how much they sold.
+
+## 3. Following a wallet
+
+For each sampled seller, `GET /onchain/networks/solana/wallets/{address}/trades` (Analyst plan) returns every trade the wallet made from 00:00 UTC on day D to 24 hours after D ends. The window is fetched once the day is over and topped up once it closes, so each exit gets a full 24-hour follow-up. On day 1 we checked that this endpoint returns the same trade IDs as the pool tape for non-bot wallets, covers pump.fun bonding curves, PumpSwap, Raydium LaunchLab, Meteora DBC and other launchpads, and is about 3 minutes behind the chain.
+
+## 4. Matching sales to purchases (FIFO proceeds tagging)
+
+Each wallet's trades are processed in time order (`src/attribution.ts`).
+
+1. **Transactions are netted first.** A Jupiter route shows up as several pool legs in one transaction. Tokens that go in and out of the same transaction within 10% are routing hops, not decisions, so `A → PUMP → SOL` becomes "sold A", and `SOL → X → SOL` (arbitrage) becomes nothing.
+2. **Money** is SOL and USD stablecoins (USDC, USDT, USD1, PYUSD and others listed in `src/tokens.ts`).
+3. **Selling a token for money opens a lot**: $X of proceeds tagged with the sold token and the time.
+4. **Buying a token with money spends open lots, oldest first (FIFO).** Each spend is an *edge*: sold token → bought token, dollars, lag, and the two transaction signatures. Buys with no open lot are "fresh money" and are not counted.
+5. **A direct token-to-token swap** is an edge with zero lag.
+6. **Proceeds can pass through majors and liquid staking tokens.** Some memecoins trade against WBTC or PUMP rather than SOL. Selling into such a pool parks the proceeds in WBTC; when that WBTC is later sold, the money keeps the memecoin's tag. Proceeds still parked at the end of the window count as a move into that major.
+7. **Money-to-money swaps** (SOL ↔ USDC) leave the tag untouched.
+8. **A lot still unspent 24 hours after the sale** is closed as *not redeployed onchain*.
+
+FIFO assumes a wallet spends its newest proceeds before older cash. This is the main assumption, and it is generous to redeployment. The pro-rata variant (each buy draws from all open lots in proportion) gives the same totals by construction. It changes only which sold token gets the credit, and the dashboard shows the top pairs under both.
+
+## 5. Classes and the headline numbers
+
+Destinations are classed in `src/tokens.ts` and `src/rwa.ts`:
+
+- **Long tail**: everything not listed below. The index is about these tokens.
+- **Same token**: buying back the token just sold.
+- **Majors**: a fixed list (JUP, JTO, PYTH, RAY, BONK, WIF, WBTC, cbBTC, PUMP and others) plus any token with FDV of $1B or more.
+- **Tokenized stocks & gold**: Solana mints of coins in CoinGecko's own categories: `tokenized-stock`, `xstocks-ecosystem`, `bstocks-ecosystem`, `prestocks-ecosystem`, `ondo-tokenized-assets`, `remora-markets-tokenized-rstocks`, `tokenized-pre-ipo-stocks`, `openstock-ecosystem` and `commodity-backed-stablecoin`. These are mapped through `/coins/markets?category=` and `/coins/list?include_platform=true`; about 640 mints.
+- **LSTs**: JitoSOL, mSOL, bSOL, JupSOL, INF and others.
+
+Only exits of **long-tail** tokens made during day D count. With *w* = 1/p:
+
+- **Trenches retention** = Σ w·(edges into long-tail or same token within 24h) ÷ Σ w·(long-tail exit proceeds). This is the headline.
+- **Redeployment rate** = the same with edges into any token.
+- **Not redeployed onchain** = 1 − redeployment rate.
+- **Reload time** = for each exit with a long-tail redeployment, the minutes to the first one. The median is reported per exit (each weighted by w) and per dollar.
+- **Magnets** = destinations ranked by weighted dollars in from *other* tokens, with the number of wallets and source tokens.
+- **Launchpad matrix** = the launchpad of the sold token's pool (`pool_dex`: pump.fun and PumpSwap count as pump.fun; also bonk.fun, Bags, Meteora DBC, LaunchLab, Moonit and others) against where its proceeds went.
+- **Winners vs losers** = an exit counts as a profit or a loss when the wallet's buys of that token appear earlier in the window. Average cost of those buys is compared with the sale price. Positions opened before the window are shown as their own group.
+
+**Uncertainty**: 95% intervals come from a bootstrap that resamples wallets (the sampling unit) 500 times. Retention is also shown with 1-hour and 6-hour windows.
+
+## 6. What is excluded, and the known limits
+
+- **Native SOL transfers** (for example a deposit to an exchange) are not visible to the trade endpoints. So unspent money is "not redeployed onchain", never "cashed out".
+- **Trades under $25**, and trades CoinGecko flags as anomalous (`is_anomalous`), are excluded.
+- **Automated wallets** are excluded (see §2) and reported separately.
+- **The tape only sees the monitored pools.** Sellers of tokens outside the top ~160 pools are not in the frame. Their *destinations*, though, are fully observed, because the wallet follow-up covers every pool.
+- **Wallet identity** is the transaction signer. Proceeds sent to a second wallet look like an exit with no redeployment.
+- **Provisional days**: until 24 hours after a day ends, some exits have an incomplete window. The dashboard says what share of exit dollars is complete and labels the day *provisional*.
+
+## 7. Reproducing a number
+
+```bash
+npm run build -- 2026-12-11
+```
+
+This prints the headline numbers for that day and writes `web/data/days/2026-12-11.json`. Each top flow carries one real sell and buy transaction pair that can be opened on Solscan. The unit tests in `test/` build small hand-made wallets and check every rule above.

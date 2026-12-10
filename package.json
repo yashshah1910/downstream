@@ -4,7 +4,9 @@
   "private": true,
   "description": "Where Solana's exit money goes next: a daily cross-token index built from CoinGecko / GeckoTerminal onchain trades.",
   "type": "module",
-  "engines": { "node": ">=22.18" },
+  "engines": {
+    "node": ">=22.18"
+  },
   "scripts": {
     "collect": "node --no-warnings src/cli.ts collect",
     "collect:loop": "node --no-warnings src/cli.ts loop",
@@ -14,7 +16,12 @@
     "verify": "node --no-warnings src/cli.ts verify",
     "start": "node --no-warnings src/server.ts",
     "status": "node --no-warnings src/cli.ts status",
-    "test": "node --no-warnings --test test/*.test.ts"
+    "test": "node --no-warnings --test test/*.test.ts",
+    "typecheck": "tsc -p ."
   },
-  "license": "MIT"
+  "license": "MIT",
+  "devDependencies": {
+    "@types/node": "^22.15.21",
+    "typescript": "^5.8.3"
+  }
 }

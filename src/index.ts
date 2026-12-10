@@ -55,6 +55,8 @@ export interface DayIndex {
   stocks: { share: number; usd: number; top: Ranked[] };
   winnersLosers: { group: string; exitUsd: number; lots: number; retention: number; redeployed: number; medianReloadMin: number | null }[];
   sources: Record<string, SourceDetail>;
+  /** A reproducible random sample of edges, for onchain verification and as evidence. */
+  evidence: { wallet: string; src: string; dst: string; usd: number; lagMin: number; sellTx: string; buyTx: string }[];
 }
 
 export interface Ranked { token: string; usd: number; wallets: number; sources: number; }
@@ -162,9 +164,10 @@ export function computeDayIndex(wallets: WalletInput[], opts: IndexOptions): Day
   // Magnets (destinations, excluding rebuys of the same token), feeders (sources) and pairs.
   const magnetMap = new Map<string, { usd: number; wallets: Set<string>; sources: Set<string> }>();
   const pairMap = new Map<string, { src: string; dst: string; usd: number; wallets: Set<string>; lags: number[]; lw: number[]; example: Edge }>();
-  const srcMap = new Map<string, { exitUsd: number; wallets: Set<string>; any: number; ret: number; dests: Map<string, { usd: number; wallets: Set<string> }>; reload: number[]; rw: number[] }>();
+  type Src = { exitUsd: number; wallets: Set<string>; any: number; ret: number; dests: Map<string, { usd: number; wallets: Set<string> }>; reload: number[]; rw: number[] };
+  const srcMap = new Map<string, Src>();
   for (const x of exits) {
-    const s = srcMap.get(x.lot.token) ?? { exitUsd: 0, wallets: new Set(), any: 0, ret: 0, dests: new Map(), reload: [], rw: [] };
+    const s: Src = srcMap.get(x.lot.token) ?? { exitUsd: 0, wallets: new Set(), any: 0, ret: 0, dests: new Map(), reload: [], rw: [] };
     s.exitUsd += x.w * x.lot.usd;
     s.wallets.add(x.wallet);
     s.any += x.w * edgeUsd(x);
@@ -267,6 +270,15 @@ export function computeDayIndex(wallets: WalletInput[], opts: IndexOptions): Day
     };
   };
 
+  // Evidence sample: every edge gets a stable pseudo-random key; the 60 smallest keys are kept.
+  const all: DayIndex["evidence"] = [];
+  for (const x of exits) for (const e of x.edges) {
+    if (e.usd < 1) continue;
+    all.push({ wallet: x.wallet, src: e.src, dst: e.dst, usd: e.usd, lagMin: e.lag / 60, sellTx: e.sellTx, buyTx: e.buyTx });
+  }
+  const key = (e: DayIndex["evidence"][number]) => hash32(`${e.sellTx}|${e.buyTx}|${e.dst}`);
+  const evidence = all.sort((a, b) => key(a) - key(b)).slice(0, 60);
+
   const completeUsd = wsum((x) => (x.complete ? x.lot.usd : 0));
   return {
     dayStart: d0,
@@ -292,5 +304,12 @@ export function computeDayIndex(wallets: WalletInput[], opts: IndexOptions): Day
       group("Bought before the window", (x) => x.pnl === null),
     ],
     sources,
+    evidence,
   };
+}
+
+function hash32(s: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return h >>> 0;
 }

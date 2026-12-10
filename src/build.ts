@@ -3,7 +3,7 @@
 import { writeFileSync, mkdirSync, existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { Db } from "./db.ts";
-import { ROOT, hasProKey } from "./config.ts";
+import { ROOT, hasProKey, config } from "./config.ts";
 import { computeDayIndex, type DayIndex, type WalletInput } from "./index.ts";
 import { tapeBots, tapeSellers, tokenMetaMap } from "./follow.ts";
 import { inclusionP, isSampled, stratumOf, STRATA } from "./sample.ts";
@@ -11,6 +11,7 @@ import { DAY, dayStart } from "./days.ts";
 import type { Swap } from "./attribution.ts";
 import { api } from "./onchain.ts";
 import { refreshTokenizedAssets } from "./rwa.ts";
+import { verifyEvidence } from "./verify.ts";
 import { classify, LST, MAJOR, QUOTE, type TokenMeta } from "./tokens.ts";
 
 export const OUT = resolve(ROOT, "web/data");
@@ -68,9 +69,11 @@ export interface DaySnapshot extends DayIndex {
   sampling: { strata: { name: string; p: number }[]; followed: number };
   sensitivity: { prorataTopPairs: { src: string; dst: string; fifoUsd: number; prorataUsd: number }[]; window1h: number; window6h: number; window24h: number };
   tokens: Record<string, { symbol: string | null; name: string | null; cls: string; fdvUsd: number | null }>;
+  verification: { checked: number; ok: number; failures: { sellTx: string; buyTx: string; detail: string }[]; rpc: string } | null;
+  backfill: boolean;
 }
 
-export async function buildDay(db: Db, day: string, enrich = hasProKey()): Promise<DaySnapshot | null> {
+export async function buildDay(db: Db, day: string, enrich = hasProKey(), verify = true): Promise<DaySnapshot | null> {
   const { inputs, bots, tape } = walletInputs(db, day);
   if (!inputs.length) return null;
   if (enrich) await refreshTokenizedAssets(db, (s) => console.log(s)).catch((e) => console.error(`stock list: ${e.message}`));
@@ -86,6 +89,7 @@ export async function buildDay(db: Db, day: string, enrich = hasProKey()): Promi
   for (const p of fifo.pairs) { shown.add(p.src); shown.add(p.dst); }
   for (const s of fifo.stocks.top) shown.add(s.token);
   for (const [src, s] of Object.entries(fifo.sources)) { shown.add(src); for (const d of s.dests) shown.add(d.token); }
+  for (const e of fifo.evidence) { shown.add(e.src); shown.add(e.dst); }
   if (enrich) { await enrichTokens(db, [...shown]); metaMap = tokenMetaMap(db); }
 
   const prPairs = new Map(pr.pairs.map((p) => [`${p.src}>${p.dst}`, p.usd]));
@@ -95,6 +99,12 @@ export async function buildDay(db: Db, day: string, enrich = hasProKey()): Promi
     tokens[a] = { symbol: m?.symbol ?? QUOTE[a] ?? LST[a] ?? MAJOR[a] ?? null, name: m?.name ?? null, cls: classify(a, m ?? undefined), fdvUsd: m?.fdvUsd ?? null };
   }
   const lag = (w: string) => fifo.rates.byLag.find((l) => l.within === w)?.retention ?? 0;
+  let verification: DaySnapshot["verification"] = null;
+  if (verify) {
+    const v = await verifyEvidence(db, fifo.evidence, 50, (s) => console.error(s));
+    verification = { ...v, rpc: config.rpcUrl.includes("api.mainnet-beta.solana.com") ? "public mainnet RPC" : "configured mainnet RPC" };
+  }
+  const firstTape = (db.prepare("SELECT MIN(first_seen) m FROM pools").get() as any).m ?? 0;
   return {
     ...fifo,
     day,
@@ -107,6 +117,8 @@ export async function buildDay(db: Db, day: string, enrich = hasProKey()): Promi
       window1h: lag("1h"), window6h: lag("6h"), window24h: lag("24h"),
     },
     tokens,
+    verification,
+    backfill: firstTape > dayStart(day) + 3600,
   };
 }
 
@@ -118,7 +130,8 @@ export function writeSnapshot(snap: DaySnapshot): void {
   const row = {
     day: snap.day, final: snap.final, retention: snap.rates.retention, redeployed: snap.rates.redeployed,
     retentionCI: snap.rates.retentionCI, byClass: snap.rates.byClass, reloadMin: snap.reload.medianMinutes,
-    wallets: snap.coverage.wallets, exitUsd: snap.coverage.exitUsdWeighted, stocksShare: snap.stocks.share,
+    wallets: snap.coverage.wallets, exitUsd: snap.coverage.exitUsdWeighted, stocksShare: snap.stocks.share, backfill: snap.backfill,
+    verified: snap.verification ? [snap.verification.ok, snap.verification.checked] : null,
   };
   idx.days = [...idx.days.filter((d: any) => d.day !== snap.day), row].sort((a: any, b: any) => a.day.localeCompare(b.day));
   idx.latest = idx.days.filter((d: any) => d.wallets >= 20).at(-1)?.day ?? snap.day;
