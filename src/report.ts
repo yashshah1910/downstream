@@ -63,7 +63,9 @@ export function writeNote(s: DaySnapshot, prev?: { retention: number; horizonHou
   const censored = h < 24 ? ` (counting only reloads ${within.toLowerCase()})` : "";
   lines.push(`- Median time from a sale to the next long-tail buy: ${mins(s.reload.medianMinutes)}${censored}. Within one hour, ${pct(r.byLag.find((l) => l.within === "1h")?.retention ?? 0)} was already back.`);
   if (m) lines.push(`- Strongest magnet: **${sym(m.token)}**, ${usd(m.usd)} from ${m.wallets} followed wallets who had sold ${m.sources} different tokens.`);
-  if (f) lines.push(`- Most-sold token: **${sym(f.token)}**, ${usd(f.exitUsd)} of exits; ${pct(Math.max(0, f.retention - (f.rebuy ?? 0)))} went into other long-tail tokens${f.topDest ? ` (the largest share into ${sym(f.topDest)})` : ""} and ${pct(f.rebuy ?? 0)} back into ${sym(f.token)} itself.`);
+  if (f) lines.push(`- Most-sold token: **${sym(f.token)}**, ${usd(f.exitUsd)} of exits; ${pct(Math.max(0, f.retention - (f.rebuy ?? 0)))} went into other long-tail tokens${f.topDest && f.retention - (f.rebuy ?? 0) >= 0.01 ? ` (the largest share into ${sym(f.topDest)})` : ""} and ${pct(f.rebuy ?? 0)} back into ${sym(f.token)} itself${(f.rebuy ?? 0) >= 0.8 ? ", which is churn more than an exit" : ""}.`);
+  const act = (s.byActivity ?? []).filter((g) => g.wallets >= 10);
+  if (act.length >= 2) lines.push(`- By activity: ${act.map((g) => `${g.group.split(" (")[0].toLowerCase()} sellers ${pct(g.retention)} (${g.wallets} wallets)`).join(", ")}.`);
   if (p) lines.push(`- Biggest single flow: ${sym(p.src)} → ${sym(p.dst)}, ${usd(p.usd)} across ${p.wallets} wallet${p.wallets === 1 ? "" : "s"} (evidence: [sell](https://solscan.io/tx/${p.example.sellTx}), [buy](https://solscan.io/tx/${p.example.buyTx})).`);
   if (winLose) lines.push(`- Among sellers who had bought the token within the window, those at a profit put ${pct(win.retention)}${ciOf(win.retentionCI)} back into long-tail tokens and those at a loss ${pct(loss.retention)}${ciOf(loss.retentionCI)}.`);
   if (stock) lines.push(`- Memecoins → tokenized stocks: ${pct(s.stocks.share, 2)} of exit money bought them, led by ${sym(stock.token)} (${usd(stock.usd)}).`);

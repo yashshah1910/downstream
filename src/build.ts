@@ -75,7 +75,7 @@ export function walletInputs(db: Db, day: string, botPerDay = BOT_TRADES_PER_DAY
     const dayTrades = botTradeCount(swaps, d0, d0 + DAY);
     if (dayTrades >= botThreshold(botPerDay, f.fetched_until - d0)) { botsN[h]++; followBots.push({ usd, h }); continue; }
     followed[h]++;
-    inputs.push({ wallet: f.wallet, weight: 1, stratum: h, observedUntil: f.fetched_until, swaps });
+    inputs.push({ wallet: f.wallet, weight: 1, stratum: h, observedUntil: f.fetched_until, swaps, dayTrades });
   }
   const factor = population.map((n, h) => (followed[h] + botsN[h] ? n / (followed[h] + botsN[h]) : 0));
   for (const wi of inputs) wi.weight = factor[wi.stratum];

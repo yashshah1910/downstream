@@ -84,6 +84,7 @@ async function load(day) {
   renderTables();
   renderMatrix();
   renderWinLose();
+  renderActivity();
   renderStocks();
   renderTokenPicker();
   renderMethod();
@@ -102,7 +103,7 @@ function renderLede() {
   const t = DAY.tape, smp = DAY.sampling;
   const examined = (smp?.followed ?? c.wallets) + (smp?.bots ?? 0);
   $("#lede-sub").textContent =
-    `Retention${ci}. ${pct(r.redeployed)} bought some token, including ${pct(r.byClass.major)} majors and ${pct(r.byClass.stock, 1)} tokenized stocks; ${r.inTransit > 0.005 ? `${pct(r.inTransit)} stayed parked in the pool's quote asset (WBTC, a stock) with no onward trade CoinGecko indexed, and ` : ""}${pct(r.notRedeployed)} was not redeployed onchain ${within}. Median reload: ${mins(DAY.reload.medianMinutes)}${(r.horizonHours ?? 24) < 24 ? ` (among reloads ${within})` : ""}.`;
+    `Retention${ci}: ${pct(r.byClass.longtail)} into other long-tail tokens and ${pct(r.byClass.same)} back into the token just sold. ${pct(r.redeployed)} bought some token, including ${pct(r.byClass.major)} majors and ${pct(r.byClass.stock, 1)} tokenized stocks; ${r.inTransit > 0.005 ? `${pct(r.inTransit)} stayed parked in the pool's quote asset (WBTC, a stock) with no onward trade CoinGecko indexed, and ` : ""}${pct(r.notRedeployed)} was not redeployed onchain ${within}. Median reload: ${mins(DAY.reload.medianMinutes)}${(r.horizonHours ?? 24) < 24 ? ` (among reloads ${within})` : ""}.`;
   $("#lede-meta").textContent =
     `Bots and market makers, ${pct(t.exitUsd ? t.botExitUsd / t.exitUsd : 0)} of exit dollars on the tape, are set aside. ` +
     `${examined.toLocaleString()}${smp?.sampled ? ` of ${smp.sampled.toLocaleString()}` : ""} sampled sellers examined (${(smp?.followed ?? c.wallets).toLocaleString()} people followed, ${(smp?.bots ?? 0).toLocaleString()} found to be bots).` +
@@ -187,6 +188,11 @@ function tooltip() {
 function findings() {
   const out = [];
   const r = DAY.rates, m = DAY.magnets[0];
+  const act = (DAY.byActivity ?? []).filter((g) => g.wallets >= 10);
+  if (act.length >= 2) {
+    const lo = act[0], hi = act[act.length - 1];
+    out.push(`Busy traders carry the headline. ${lo.group.split(" (")[0]} sellers (${lo.wallets} wallets) put ${pct(lo.retention)} back in long-tail tokens ${horizon()}; ${hi.group.split(" (")[0].toLowerCase()} ones (${hi.wallets} wallets) ${pct(hi.retention)}, and they made ${pct(hi.exitUsd / act.reduce((a, g) => a + g.exitUsd, 0))} of the exit dollars.`);
+  }
   if (DAY.reload.medianMinutes != null) {
     const fast = r.byLag.find((l) => l.within === "1h");
     out.push(`Exit money moves fast: ${pct(fast.retention)} of it was back in long-tail tokens (rebuys of the same token included) within an hour of the sale, and the typical seller who reloaded into another token did so after ${mins(DAY.reload.medianMinutes)}${(r.horizonHours ?? 24) < 24 ? ` (counting reloads ${horizon()} only, so far)` : ""}.`);
@@ -276,7 +282,7 @@ function renderHistory() {
 function renderTables() {
   const max = d3.max(DAY.magnets, (d) => d.usd) || 1;
   $("#magnets tbody").innerHTML = DAY.magnets.slice(0, 12).map((d) => `<tr><td>${tokLink(d.token)}<small>${esc(clsLabelShort(d.token))}</small><div class="bar" style="width:${(100 * d.usd) / max}%"></div></td><td class="num">${fmtUsd(d.usd)}</td><td class="num">${d.wallets}</td><td class="num">${d.sources}</td></tr>`).join("") || emptyRow(4);
-  $("#feeders tbody").innerHTML = DAY.feeders.slice(0, 12).map((d) => `<tr class="clickable" data-token="${esc(d.token)}"><td>${tokLink(d.token)}</td><td class="num">${fmtUsd(d.exitUsd)}</td><td class="num">${pct(Math.max(0, d.retention - (d.rebuy ?? 0)))}</td><td class="num">${pct(d.rebuy ?? 0)}</td><td>${d.topDest ? esc(sym(d.topDest)) : "–"}</td></tr>`).join("") || emptyRow(5);
+  $("#feeders tbody").innerHTML = DAY.feeders.slice(0, 12).map((d) => `<tr class="clickable" data-token="${esc(d.token)}"><td>${tokLink(d.token)}</td><td class="num">${fmtUsd(d.exitUsd)}</td><td class="num">${pct(Math.max(0, d.retention - (d.rebuy ?? 0)))}</td><td class="num">${pct(d.rebuy ?? 0)}${(d.rebuy ?? 0) >= 0.8 ? ` <small class="note" title="Most of what its sellers took out went straight back into it: churn rather than an exit">churn</small>` : ""}</td><td>${d.topDest && (d.retention - (d.rebuy ?? 0)) >= 0.01 ? esc(sym(d.topDest)) : "–"}</td></tr>`).join("") || emptyRow(5);
   for (const tr of document.querySelectorAll("#feeders tr.clickable")) tr.addEventListener("click", (e) => { if (e.target.closest("a")) return; showToken(tr.dataset.token, true); });
   $("#pairs tbody").innerHTML = DAY.pairs.slice(0, 20).map((p) => `<tr><td>${tokLink(p.src)}</td><td class="arrow">→</td><td>${tokLink(p.dst)}</td><td class="num">${fmtUsd(p.usd)}</td><td class="num">${p.wallets}</td><td class="num">${p.medianLagMin != null ? mins(p.medianLagMin) : "–"}</td><td>${p.example.sellTx === p.example.buyTx ? txLink(p.example.sellTx, "one swap") : `${txLink(p.example.sellTx, "sell")} · ${txLink(p.example.buyTx, "buy")}`}</td></tr>`).join("") || emptyRow(7);
 }
@@ -303,6 +309,13 @@ function renderMatrix() {
 
 function hbars(rows) {
   return rows.map((r) => `<div class="dest-row"><span>${r.label}</span><div class="track"><div class="fill" style="width:${Math.min(100, r.v * 100)}%;background:${r.color}"></div></div><span class="num">${r.text}</span></div>`).join("");
+}
+function renderActivity() {
+  const g = DAY.byActivity ?? [];
+  $("#activity").innerHTML = g.length ? hbars(g.map((b) => ({
+    label: `${esc(b.group)} <small class="note">(${b.wallets} wallets, ${pct(b.exitUsd / (g.reduce((a, x) => a + x.exitUsd, 0) || 1))} of exit dollars)</small>`, v: b.retention, color: css("--river"),
+    text: `${pct(b.retention)}${b.retentionCI ? ` <small class="note">${pct(b.retentionCI[0])}–${pct(b.retentionCI[1])}</small>` : ""}`,
+  }))) + `<p class="note">Bar: share back in long-tail tokens ${horizon()}, with a 95% interval; of it, into other tokens rather than the same one: ${g.map((b) => `${esc(b.group.split(" (")[0].toLowerCase())} ${pct(b.other)}`).join(", ")}. Trades counted are the seller's $25+ transactions that day; 150 or more is a bot.</p>` : "";
 }
 function renderWinLose() {
   $("#winlose").innerHTML = hbars(DAY.winnersLosers.map((g) => ({

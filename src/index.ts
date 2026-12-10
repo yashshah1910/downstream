@@ -15,7 +15,14 @@ export interface WalletInput {
   stratum: number;
   observedUntil: number; // unix s: trades are known up to here
   swaps: Swap[];
+  /** $25+ transactions on day D (the bot rule's unit); groups sellers by how actively they trade. */
+  dayTrades?: number;
 }
+
+/** Seller activity bands, by $25+ transactions on day D (150+ is a bot and never reaches the index). */
+export const ACTIVITY_BANDS: [string, number, number][] = [["Casual (1–9 trades that day)", 1, 9], ["Active (10–49)", 10, 49], ["Very active (50–149)", 50, 149]];
+
+export interface GroupRates { group: string; exitUsd: number; lots: number; wallets: number; retention: number; retentionCI: [number, number] | null; redeployed: number; other: number; medianReloadMin: number | null }
 
 export type DestClass = "same" | "longtail" | "major" | "stock" | "lst";
 export const DEST_CLASSES: DestClass[] = ["longtail", "same", "major", "stock", "lst"];
@@ -72,7 +79,9 @@ export interface DayIndex {
   /** rebuyUsd: per row, money that went back into the very token sold (inside its own launchpad's column). */
   launchpads: { rows: string[]; cols: string[]; usd: number[][]; exitUsd: number[]; rebuyUsd: number[] };
   stocks: { share: number; usd: number; top: Ranked[] };
-  winnersLosers: { group: string; exitUsd: number; lots: number; wallets: number; retention: number; retentionCI: [number, number] | null; redeployed: number; medianReloadMin: number | null }[];
+  winnersLosers: GroupRates[];
+  /** The same rates for casual, active and very active sellers. */
+  byActivity: GroupRates[];
   sources: Record<string, SourceDetail>;
   /** A reproducible sample of edges drawn in proportion to their weighted dollars, for onchain verification. */
   evidence: { wallet: string; src: string; dst: string; usd: number; lagMin: number; sellTx: string; buyTx: string }[];
@@ -98,7 +107,7 @@ export function destClass(src: string, dst: string, meta: IndexOptions["meta"]):
   return c === "quote" ? "lst" : c; // quote cannot be a destination (attribution only emits token buys)
 }
 
-interface ExitRec { wallet: string; w: number; stratum: number; lot: Lot; edges: Edge[]; heldUsd: number; complete: boolean; observedSec: number; pnl: number | null; }
+interface ExitRec { wallet: string; w: number; stratum: number; lot: Lot; edges: Edge[]; heldUsd: number; dayTrades: number; complete: boolean; observedSec: number; pnl: number | null; }
 
 /** Units of `token` a transaction gave up, net, across all its legs (a sale split over several pools). */
 export function soldAmount(swaps: Swap[], tx: string, token: string): number | null {
@@ -150,7 +159,7 @@ export function computeDayIndex(wallets: WalletInput[], opts: IndexOptions): Day
       exits.push({
         // A hold (proceeds still in a pool's quote asset when the window closes) is not a purchase: often the
         // onward leg went through a pool CoinGecko does not index. It is kept apart as "parked", never redeployed.
-        wallet: wi.wallet, w: wi.weight, stratum: wi.stratum, lot,
+        wallet: wi.wallet, w: wi.weight, stratum: wi.stratum, lot, dayTrades: wi.dayTrades ?? 1,
         edges: (byLot.get(lot.idx) ?? []).filter((e) => !e.held),
         heldUsd: (byLot.get(lot.idx) ?? []).filter((e) => e.held).reduce((a, e) => a + e.usd, 0),
         complete: wi.observedUntil >= lot.ts + windowSec,
@@ -344,6 +353,7 @@ export function computeDayIndex(wallets: WalletInput[], opts: IndexOptions): Day
       retentionCI: B > 0 ? bootstrapRatio([...per.values()], B, 13) : null,
       redeployed: den ? xs.reduce((a, x) => a + x.w * edgeUsd(x), 0) / den : 0,
       retention: den ? xs.reduce((a, x) => a + x.w * edgeUsd(x, isRetained), 0) / den : 0,
+      other: den ? xs.reduce((a, x) => a + x.w * edgeUsd(x, (e) => cls(e) === "longtail"), 0) / den : 0,
       medianReloadMin: weightedMedian(vals, ws),
     };
   };
@@ -384,6 +394,7 @@ export function computeDayIndex(wallets: WalletInput[], opts: IndexOptions): Day
       group("Sold at a loss", (x) => x.pnl !== null && x.pnl <= 0),
       group("Bought before the window", (x) => x.pnl === null),
     ],
+    byActivity: ACTIVITY_BANDS.map(([name, lo, hi]) => group(name, (x) => Math.max(1, x.dayTrades) >= lo && x.dayTrades <= hi)),
     sources,
     evidence,
   };
