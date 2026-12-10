@@ -212,6 +212,11 @@ function renderHistory() {
   svg.append("path").datum(ci).attr("fill", css("--river")).attr("opacity", 0.15)
     .attr("d", d3.area().x((d) => x(d.day)).y0((d) => y(d.retentionCI[0])).y1((d) => y(d.retentionCI[1])));
   svg.append("path").datum(data).attr("fill", "none").attr("stroke", css("--river")).attr("stroke-width", 2.5).attr("d", d3.line().x((d) => x(d.day)).y((d) => y(d.retention)));
+  const fng = (IDX.fearGreed ?? []).filter(([d]) => x(d) !== undefined);
+  if (fng.length > 1) {
+    svg.append("path").datum(fng).attr("fill", "none").attr("stroke", css("--stocks")).attr("stroke-width", 1.5).attr("stroke-dasharray", "4 3")
+      .attr("d", d3.line().x((d) => x(d[0])).y((d) => y(d[1] / 100)));
+  }
   svg.selectAll("circle").data(data).join("circle").attr("cx", (d) => x(d.day)).attr("cy", (d) => y(d.retention)).attr("r", (d) => (d.day === DAY.day ? 6 : 4))
     .attr("fill", (d) => (d.final && !d.backfill ? css("--river") : css("--paper"))).attr("stroke", css("--river")).attr("stroke-width", 2)
     .style("cursor", "pointer").on("click", (_, d) => { $("#day").value = d.day; $("#day").dispatchEvent(new Event("change")); });

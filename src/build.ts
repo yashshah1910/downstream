@@ -9,7 +9,7 @@ import { tapeBots, tapeSellers, tokenMetaMap } from "./follow.ts";
 import { inclusionP, isSampled, stratumOf, STRATA } from "./sample.ts";
 import { DAY, dayStart } from "./days.ts";
 import type { Swap } from "./attribution.ts";
-import { api } from "./onchain.ts";
+import { api, pro } from "./onchain.ts";
 import { refreshTokenizedAssets } from "./rwa.ts";
 import { verifyEvidence } from "./verify.ts";
 import { classify, LST, MAJOR, QUOTE, type TokenMeta } from "./tokens.ts";
@@ -122,7 +122,18 @@ export async function buildDay(db: Db, day: string, enrich = hasProKey(), verify
   };
 }
 
-export function writeSnapshot(snap: DaySnapshot): void {
+/** CoinGecko's crypto Fear & Greed index, as context for the history chart. */
+export async function fearGreed(days = 30): Promise<[string, number, string][] | null> {
+  if (!hasProKey()) return null;
+  try {
+    const r: any = await pro("/global/fear_and_greed_chart", { days });
+    return (r.fear_and_greed ?? []).map((p: [number, number, string]) => [new Date(p[0]).toISOString().slice(0, 10), p[1], p[2]]);
+  } catch {
+    return null;
+  }
+}
+
+export function writeSnapshot(snap: DaySnapshot, fng?: [string, number, string][] | null): void {
   mkdirSync(resolve(OUT, "days"), { recursive: true });
   writeFileSync(resolve(OUT, "days", `${snap.day}.json`), JSON.stringify(snap));
   const idxPath = resolve(OUT, "index.json");
@@ -135,6 +146,7 @@ export function writeSnapshot(snap: DaySnapshot): void {
   };
   idx.days = [...idx.days.filter((d: any) => d.day !== snap.day), row].sort((a: any, b: any) => a.day.localeCompare(b.day));
   idx.latest = idx.days.filter((d: any) => d.wallets >= 20).at(-1)?.day ?? snap.day;
+  if (fng?.length) idx.fearGreed = fng;
   idx.generatedAt = new Date().toISOString();
   writeFileSync(idxPath, JSON.stringify(idx, null, 1));
 }

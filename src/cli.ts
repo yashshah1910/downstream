@@ -6,7 +6,7 @@ import { gtLimiter, proLimiter } from "./onchain.ts";
 import { sleep } from "./http.ts";
 import { runFollow } from "./follow.ts";
 import { addDays, dayOf } from "./days.ts";
-import { buildDay, writeSnapshot, OUT } from "./build.ts";
+import { buildDay, writeSnapshot, fearGreed, OUT } from "./build.ts";
 import { writeNote } from "./report.ts";
 import { mkdirSync, writeFileSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -86,7 +86,7 @@ async function main() {
       for (const day of days.length ? days : [addDays(today, -2), addDays(today, -1), today]) {
         const snap = await buildDay(db, day);
         if (!snap) { log(`build ${day}: no followed wallets yet`); continue; }
-        writeSnapshot(snap);
+        writeSnapshot(snap, await fearGreed());
         const idx = JSON.parse(readFileSync(resolve(OUT, "index.json"), "utf8"));
         const prev = idx.days.filter((d: any) => d.day < day && d.wallets >= 20).at(-1) ?? null;
         const note = writeNote(snap, prev);
