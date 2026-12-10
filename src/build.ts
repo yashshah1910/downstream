@@ -222,6 +222,8 @@ export function writeSnapshot(snap: DaySnapshot, fng?: [string, number, string][
     retentionCI: snap.rates.retentionCI, byClass: snap.rates.byClass, reloadMin: snap.reload.medianMinutes,
     wallets: snap.coverage.wallets, exitUsd: snap.coverage.exitUsdWeighted, stocksShare: snap.stocks.share, backfill: snap.backfill,
     followRate: snap.sampling.followRate, retentionRange: snap.sensitivity.retentionRange,
+    horizonHours: snap.rates.horizonHours, botRange: snap.sensitivity.botCutoffs.length
+      ? [Math.min(...snap.sensitivity.botCutoffs.map((b) => b.retention)), Math.max(...snap.sensitivity.botCutoffs.map((b) => b.retention))] : null,
     verified: snap.verification ? [snap.verification.ok, snap.verification.checked] : null,
   };
   idx.days = [...idx.days.filter((d: any) => d.day !== snap.day), row].sort((a: any, b: any) => a.day.localeCompare(b.day));
