@@ -59,6 +59,8 @@ export interface DayIndex {
     inTransit: number;
     retention: number; // back into long-tail tokens (other or same)
     byClass: Record<DestClass, number>;
+    /** The part of each class that is a hold of a pool's quote asset, not a purchase. */
+    held: Record<DestClass, number>;
     notRedeployed: number;
     redeployedCI: [number, number] | null;
     retentionCI: [number, number] | null;
@@ -71,7 +73,7 @@ export interface DayIndex {
   pairs: Pair[];
   /** rebuyUsd: per row, money that went back into the very token sold (inside its own launchpad's column). */
   launchpads: { rows: string[]; cols: string[]; usd: number[][]; exitUsd: number[]; rebuyUsd: number[] };
-  stocks: { share: number; usd: number; top: Ranked[] };
+  stocks: { share: number; usd: number; heldUsd: number; heldShare: number; top: Ranked[] };
   winnersLosers: { group: string; exitUsd: number; lots: number; wallets: number; retention: number; retentionCI: [number, number] | null; redeployed: number; medianReloadMin: number | null }[];
   sources: Record<string, SourceDetail>;
   /** A reproducible sample of edges drawn in proportion to their weighted dollars, for onchain verification. */
@@ -82,7 +84,7 @@ export interface Ranked { token: string; usd: number; wallets: number; sources: 
 /** retention includes rebuys of the token itself; rebuy is that part alone. topDest is the largest other long-tail destination. */
 export interface Feeder { token: string; exitUsd: number; wallets: number; redeployed: number; retention: number; rebuy: number; topDest: string | null; }
 export interface Pair { src: string; dst: string; usd: number; wallets: number; medianLagMin: number | null; example: { sellTx: string; buyTx: string } }
-export interface SourceDetail { exitUsd: number; wallets: number; dests: { token: string; cls: DestClass; usd: number; wallets: number }[]; notRedeployedUsd: number; medianReloadMin: number | null; }
+export interface SourceDetail { exitUsd: number; wallets: number; dests: { token: string; cls: DestClass; usd: number; wallets: number }[]; transitUsd: number; notRedeployedUsd: number; medianReloadMin: number | null; }
 
 /**
  * A token's launchpad of origin: its vanity mint suffix when it has one (pump.fun mints end in "pump", so a
@@ -173,6 +175,9 @@ export function computeDayIndex(wallets: WalletInput[], opts: IndexOptions): Day
   const byClass = Object.fromEntries(DEST_CLASSES.map((c) => [c, hW ? hsum((x) => edgeUsd(x, (e) => inH(e) && cls(e) === c)) / hW : 0])) as Record<DestClass, number>;
   const redeployed = hW ? hsum((x) => edgeUsd(x, inH)) / hW : 0;
   const retention = byClass.longtail + byClass.same;
+  // Of each class, the part that is a hold: proceeds left in a pool's quote asset (WBTC, a stock) for the
+  // whole window, rather than bought. Shown apart so "rotation into stocks" means a purchase.
+  const held = Object.fromEntries(DEST_CLASSES.map((c) => [c, hW ? hsum((x) => edgeUsd(x, (e) => inH(e) && !!e.held && cls(e) === c)) / hW : 0])) as Record<DestClass, number>;
   // Proceeds still parked in a pool's quote asset at the horizon: neither redeployed nor idle yet.
   const inTransit = hW ? hsum((x) => inTransitAt(x.lot, H, windowSec)) / hW : 0;
 
@@ -221,15 +226,16 @@ export function computeDayIndex(wallets: WalletInput[], opts: IndexOptions): Day
   // Magnets (destinations, excluding rebuys of the same token), feeders (sources) and pairs.
   const magnetMap = new Map<string, { usd: number; wallets: Set<string>; sources: Set<string> }>();
   const pairMap = new Map<string, { src: string; dst: string; usd: number; wallets: Set<string>; lags: number[]; lw: number[]; example: Edge }>();
-  type Src = { exitUsd: number; wallets: Set<string>; any: number; ret: number; same: number; dests: Map<string, { usd: number; wallets: Set<string> }>; reload: number[]; rw: number[] };
+  type Src = { exitUsd: number; wallets: Set<string>; any: number; ret: number; same: number; transit: number; dests: Map<string, { usd: number; wallets: Set<string> }>; reload: number[]; rw: number[] };
   const srcMap = new Map<string, Src>();
   for (const x of vx) {
-    const s: Src = srcMap.get(x.lot.token) ?? { exitUsd: 0, wallets: new Set(), any: 0, ret: 0, same: 0, dests: new Map(), reload: [], rw: [] };
+    const s: Src = srcMap.get(x.lot.token) ?? { exitUsd: 0, wallets: new Set(), any: 0, ret: 0, same: 0, transit: 0, dests: new Map(), reload: [], rw: [] };
     s.exitUsd += x.w * x.lot.usd;
     s.wallets.add(x.wallet);
     s.any += x.w * edgeUsd(x);
     s.ret += x.w * edgeUsd(x, isRetained);
     s.same += x.w * edgeUsd(x, (e) => e.src === e.dst);
+    s.transit += x.w * inTransitAt(x.lot, H, windowSec);
     const lt = x.edges.filter((e) => cls(e) === "longtail").map((e) => e.lag);
     if (lt.length) { s.reload.push(Math.min(...lt) / 60); s.rw.push(x.w); }
     srcMap.set(x.lot.token, s);
@@ -273,7 +279,8 @@ export function computeDayIndex(wallets: WalletInput[], opts: IndexOptions): Day
       exitUsd: s.exitUsd, wallets: s.wallets.size,
       dests: [...s.dests].map(([d, v]) => ({ token: d, cls: destClass(token, d, opts.meta), usd: v.usd, wallets: v.wallets.size }))
         .sort((a, b) => b.usd - a.usd).slice(0, 12),
-      notRedeployedUsd: Math.max(0, s.exitUsd - s.any),
+      transitUsd: s.transit,
+      notRedeployedUsd: Math.max(0, s.exitUsd - s.any - s.transit),
       medianReloadMin: weightedMedian(s.reload, s.rw),
     };
   }
@@ -308,9 +315,12 @@ export function computeDayIndex(wallets: WalletInput[], opts: IndexOptions): Day
     usd: rows.map((r) => cols.map((c) => cells.get(`${r}|${c}`) ?? 0)),
   };
 
+  // Stock purchases only; holds of a stock that quoted the sold token's pool are counted apart (heldUsd).
   const stockMap = new Map<string, { usd: number; wallets: Set<string>; sources: Set<string> }>();
+  let stockHeldUsd = 0;
   for (const x of vx) for (const e of x.edges) {
     if (cls(e) !== "stock") continue;
+    if (e.held) { stockHeldUsd += x.w * e.usd; continue; }
     const m = stockMap.get(e.dst) ?? { usd: 0, wallets: new Set(), sources: new Set() };
     m.usd += x.w * e.usd; m.wallets.add(x.wallet); m.sources.add(e.src);
     stockMap.set(e.dst, m);
@@ -362,11 +372,11 @@ export function computeDayIndex(wallets: WalletInput[], opts: IndexOptions): Day
       sourceTokens: srcMap.size,
       windowComplete: exitW ? completeUsd / exitW : 0,
     },
-    rates: { horizonHours: H / 3600, horizonCoverage: exitW ? hW / exitW : 0, redeployed, retention, byClass, inTransit, notRedeployed: Math.max(0, 1 - redeployed - inTransit), redeployedCI, retentionCI, byLag },
+    rates: { horizonHours: H / 3600, horizonCoverage: exitW ? hW / exitW : 0, redeployed, retention, byClass, held, inTransit, notRedeployed: Math.max(0, 1 - redeployed - inTransit), redeployedCI, retentionCI, byLag },
     reload: { medianMinutes: weightedMedian(reloadVals, reloadW), medianMinutesUsd: weightedMedian(reloadVals, reloadUsdW), lots: reloadVals.length },
     magnets, feeders, pairs, launchpads,
     stocks: {
-      share: hW ? stockUsd / hW : 0, usd: stockUsd,
+      share: hW ? stockUsd / hW : 0, usd: stockUsd, heldUsd: stockHeldUsd, heldShare: hW ? stockHeldUsd / hW : 0,
       top: [...stockMap].map(([token, m]) => ({ token, usd: m.usd, wallets: m.wallets.size, sources: m.sources.size }))
         .filter((m) => m.wallets >= MIN_WALLETS).sort((a, b) => b.usd - a.usd).slice(0, 10),
     },

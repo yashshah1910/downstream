@@ -255,3 +255,14 @@ test("bot rules count $25+ transactions on day D, not swap legs", async () => {
   ];
   assert.equal(botTradeCount(legs, D0, D0 + 24 * H), 2);
 });
+
+test("a stock that quoted the sold pool and is never sold is a hold, not a stock purchase", () => {
+  const isT = (a: string) => (a === "STOCKx" ? { name: "Stock xStock" } : undefined);
+  const ws = ["a", "b", "c"].map((id) => wallet(id, 1, [sw(0, "SC", "STOCKx", 100)]));
+  for (const w of ws) w.observedUntil = D0 + 49 * H;
+  const r = computeDayIndex(ws, { dayStart: D0, meta: isT, bootstrap: 0 });
+  close(r.rates.byClass.stock, 1);
+  close(r.rates.held.stock, 1);
+  close(r.stocks.share, 0);
+  close(r.stocks.heldShare, 1);
+});
