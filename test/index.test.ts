@@ -204,3 +204,10 @@ test("on a provisional day, rates are measured over exits observed for the whole
   assert.equal(r2.rates.horizonHours, 1);
   close(r2.rates.retention, 0); // nobody had bought within an hour
 });
+
+test("the bot cutoff is a pace, scaled to the part of the 48-hour window seen", async () => {
+  const { botThreshold } = await import("../src/build.ts");
+  assert.equal(botThreshold(150, 48 * H), 300); // a full window: 300 trades
+  assert.equal(botThreshold(150, 20 * H), 125); // 20 hours seen: 125 trades is already 150 a day
+  assert.equal(botThreshold(150, 60 * H), 300); // never more than the window
+});
