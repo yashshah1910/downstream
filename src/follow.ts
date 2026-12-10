@@ -9,6 +9,10 @@ import { config } from "./config.ts";
 import { classify } from "./tokens.ts";
 import { isSampled } from "./sample.ts";
 import { DAY, dayStart, isoMinute } from "./days.ts";
+import { createHash } from "node:crypto";
+
+/** A per-day pseudo-random order, so whichever part of the sample has been followed so far is a random part. */
+const followKey = (wallet: string, day: string) => createHash("sha256").update(`follow|${wallet}|${day}`).digest("hex");
 
 /** This many rows in the 48h window = automated wallet (bot, market maker); excluded and counted apart. */
 export const BOT_ROWS = 900;
@@ -118,7 +122,10 @@ export function planFollow(db: Db, day: string, nowS: number, force = false): Fo
     if (!f) wallets.push(w);
     else if (f.status === "partial" && (nowS >= d0 + 2 * DAY + 600 || nowS - (f.fetched_until ?? 0) >= TOPUP_EVERY_SEC)) wallets.push(w);
   }
-  return { day, wallets };
+  // Not fetched yet first, then top-ups; each in a pseudo-random order rather than by address.
+  const fresh = wallets.filter((w) => !done.has(w)), topUps = wallets.filter((w) => done.has(w));
+  const byKey = (a: string, b: string) => followKey(a, day).localeCompare(followKey(b, day));
+  return { day, wallets: [...fresh.sort(byKey), ...topUps.sort(byKey)] };
 }
 
 export async function runFollow(db: Db, days: string[], log: (s: string) => void, force = false, max = Infinity): Promise<number> {
