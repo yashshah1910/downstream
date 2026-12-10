@@ -32,7 +32,31 @@ test("rates are USD-weighted by 1/p and split by destination class", () => {
   close(r.rates.redeployed, 370 / 400);
   close(r.rates.retention, 50 / 400);
   close(r.stocks.share, 300 / 400);
-  assert.equal(r.magnets[0].token, "STOCKx");
+  assert.equal(r.magnets.length, 0, "one wallet per destination is an anecdote, not a magnet");
+});
+
+test("magnets, feeders and pairs need at least three distinct wallets", () => {
+  const buyer = (w: string) => wallet(w, 1, [sw(0, "MEME1", SOL, 100), sw(60, SOL, "MEME2", 80)]);
+  const two = computeDayIndex([buyer("a"), buyer("b")], { dayStart: D0, meta, bootstrap: 0 });
+  assert.equal(two.magnets.length + two.pairs.length + two.feeders.length, 0);
+  const three = computeDayIndex([buyer("a"), buyer("b"), buyer("c")], { dayStart: D0, meta, bootstrap: 0 });
+  assert.deepEqual([three.magnets[0].token, three.magnets[0].wallets], ["MEME2", 3]);
+  assert.equal(three.pairs[0].wallets, 3);
+  assert.equal(three.feeders[0].token, "MEME1");
+});
+
+test("a sale split across two pools is priced on all of its legs", () => {
+  // bought 1000 A for $100; sold all 1000 in one transaction through two pools for $100 in total: breakeven
+  const swaps = [
+    sw(0, SOL, "A", 100, { toAmt: 1000 }),
+    { id: "leg1", ts: D0 + 600, tx: "split", from: "A", to: SOL, usd: 60, fromAmt: 600, dex: "pumpswap" },
+    { id: "leg2", ts: D0 + 600, tx: "split", from: "A", to: SOL, usd: 40, fromAmt: 400, dex: "raydium" },
+  ];
+  const r = computeDayIndex([wallet("w", 1, swaps)], { dayStart: D0, meta, bootstrap: 0 });
+  const [win, loss, before] = r.winnersLosers;
+  assert.equal(win.lots, 0, "breakeven is not a profit");
+  assert.equal(loss.lots, 1);
+  assert.equal(before.lots, 0);
 });
 
 test("only exits of long-tail tokens made during the day count", () => {
@@ -102,6 +126,18 @@ test("weighted median and bootstrap interval", () => {
   assert.deepEqual(bootstrapRatio(units, 100, 9), bootstrapRatio(units, 100, 9)); // reproducible
 });
 
+test("the bootstrap resamples within strata, so each stratum keeps its size", () => {
+  // stratum 0 always retains, stratum 1 never: pooled resampling would vary the mix, stratified cannot.
+  const units = [
+    ...Array.from({ length: 10 }, () => ({ num: 1, den: 1, w: 1, stratum: 0 })),
+    ...Array.from({ length: 10 }, () => ({ num: 0, den: 1, w: 1, stratum: 1 })),
+  ];
+  const [lo, hi] = bootstrapRatio(units, 200, 3)!;
+  close(lo, 0.5); close(hi, 0.5);
+  const [plo, phi] = bootstrapRatio(units.map(({ stratum, ...u }) => u), 200, 3)!;
+  assert.ok(phi - plo > 0.1);
+});
+
 test("sampling is deterministic, stratified and monotone in exit size", () => {
   assert.equal(stratumOf(10), 0);
   assert.equal(stratumOf(1000), 1);
@@ -116,9 +152,10 @@ test("sampling is deterministic, stratified and monotone in exit size", () => {
   assert.ok(Math.abs(in0 / 4000 - inclusionP(10)) < 0.03);
 });
 
-test("a full first page covering a sliver of the window projects a bot", async () => {
+test("a full first page covering a few hours of the window projects a bot", async () => {
   const { projectedRows, BOT_ROWS } = await import("../src/follow.ts");
-  assert.ok(projectedRows(300, 3600, 48 * 3600) >= 2 * BOT_ROWS); // 300 trades in 1h of a 48h window
+  assert.ok(projectedRows(300, 3 * 3600, 48 * 3600) >= 2 * BOT_ROWS); // 300 trades in 3h of a 48h window
+  assert.equal(projectedRows(300, 3600, 48 * 3600), 300); // one busy hour: no projection, keep fetching
   assert.ok(projectedRows(300, 30 * 3600, 48 * 3600) < 2 * BOT_ROWS); // 300 in 30h: an active human
   assert.equal(projectedRows(120, 600, 48 * 3600), 120); // not a full page: no projection
 });

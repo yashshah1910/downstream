@@ -48,7 +48,8 @@ export function tapeSellers(db: Db, day: string): Map<string, number> {
 export async function followWallet(db: Db, wallet: string, day: string, nowS: number): Promise<{ rows: number; pages: number; status: string }> {
   const d0 = dayStart(day);
   const windowEnd = d0 + 2 * DAY;
-  const prev = db.prepare("SELECT fetched_until FROM follows WHERE wallet=? AND day=?").get(wallet, day) as any;
+  const prev = db.prepare("SELECT fetched_until, rows FROM follows WHERE wallet=? AND day=?").get(wallet, day) as any;
+  const prevRows = prev?.rows ?? 0; // a top-up continues the count of the first fetch
   const from = prev?.fetched_until ? Math.max(d0, prev.fetched_until - 600) : d0;
   const to = Math.min(windowEnd, nowS - 120); // 'to' may not be later than the server's clock
   let rows = 0, pages = 0, cursor: string | undefined, status = to >= windowEnd ? "done" : "partial";
@@ -61,7 +62,7 @@ export async function followWallet(db: Db, wallet: string, day: string, nowS: nu
     insertTrades(db, doc.data, "wallet");
     for (const t of doc.data) { const ts = Date.parse(t.attributes.block_timestamp) / 1000; oldest = Math.min(oldest, ts); newest = Math.max(newest, ts); }
     cursor = doc.meta?.next_cursor ?? undefined;
-    if (rows >= BOT_ROWS || (cursor && projectedRows(rows, newest - oldest, to - from) >= 2 * BOT_ROWS)) { status = "bot"; break; }
+    if (prevRows + rows >= BOT_ROWS || (cursor && projectedRows(rows, newest - oldest, to - from) >= 2 * BOT_ROWS)) { status = "bot"; break; }
   } while (cursor);
   db.prepare(`INSERT INTO follows (wallet, day, status, rows, pages, fetched_at, fetched_until) VALUES (?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(wallet, day) DO UPDATE SET status=excluded.status, rows=COALESCE(follows.rows,0)+excluded.rows,
@@ -70,12 +71,16 @@ export async function followWallet(db: Db, wallet: string, day: string, nowS: nu
   return { rows, pages, status };
 }
 
+/** Shortest stretch of trading a projection may rest on: one busy hour does not make a person a bot. */
+export const MIN_PROJECTION_SEC = 3 * 3600;
+
 /**
- * Rows the whole window would hold at the pace seen so far. A full first page covering a small slice of
- * a 48-hour window marks an automated wallet early, saving the remaining pages.
+ * Rows the whole window would hold at the pace seen so far. Full pages covering a few hours of a 48-hour
+ * window mark an automated wallet early, saving the remaining pages. Under three hours of trading, no
+ * projection is made: the wallet keeps being fetched and only the hard BOT_ROWS cap applies.
  */
 export function projectedRows(rows: number, coveredSec: number, windowSec: number): number {
-  if (rows < 300 || coveredSec <= 0) return rows;
+  if (rows < 300 || coveredSec < MIN_PROJECTION_SEC) return rows;
   return (rows * windowSec) / Math.max(coveredSec, 60);
 }
 

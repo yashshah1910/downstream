@@ -11,7 +11,7 @@ const sw = (ts: number, from: string, to: string, usd: number) => ({ id: `i${++n
 
 function snapshot(final: boolean): DaySnapshot {
   const idx = computeDayIndex(
-    [{ wallet: "w1", weight: 2, stratum: 0, observedUntil: D0 + 3 * 86400, swaps: [sw(0, "MEMEA", SOL, 1000), sw(600, SOL, "MEMEB", 700)] }],
+    ["w1", "w2", "w3"].map((wallet) => ({ wallet, weight: 2 / 3, stratum: 0, observedUntil: D0 + 3 * 86400, swaps: [sw(0, "MEMEA", SOL, 1000), sw(600, SOL, "MEMEB", 700)] })),
     { dayStart: D0, meta: () => undefined, bootstrap: 0 },
   );
   return {

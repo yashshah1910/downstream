@@ -33,21 +33,24 @@ export function quantile(sorted: number[], q: number): number {
 }
 
 /**
- * Ratio-estimator bootstrap over units (wallets): resample units with replacement, recompute
- * sum(w*num)/sum(w*den). Returns the 95% percentile interval.
+ * Ratio-estimator bootstrap over units (wallets): resample units with replacement within each sampling
+ * stratum (keeping each stratum's size, as the design did), recompute sum(w*num)/sum(w*den).
+ * Returns the 95% percentile interval. Units without a stratum form one group.
  */
 export function bootstrapRatio(
-  units: { num: number; den: number; w: number }[],
+  units: { num: number; den: number; w: number; stratum?: number }[],
   iterations = 1000,
   seed = 42,
 ): [number, number] | null {
   if (units.length < 2) return null;
+  const groups = new Map<number, typeof units>();
+  for (const u of units) { const k = u.stratum ?? -1; const g = groups.get(k) ?? []; g.push(u); groups.set(k, g); }
   const r = rng(seed);
   const stats: number[] = [];
   for (let i = 0; i < iterations; i++) {
     let num = 0, den = 0;
-    for (let j = 0; j < units.length; j++) {
-      const u = units[Math.floor(r() * units.length)];
+    for (const g of groups.values()) for (let j = 0; j < g.length; j++) {
+      const u = g[Math.floor(r() * g.length)];
       num += u.w * u.num;
       den += u.w * u.den;
     }
