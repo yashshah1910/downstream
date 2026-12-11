@@ -1,0 +1,12 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { classify } from "../src/tokens.ts";
+
+test("pool FDV never makes a major, launchpad mint or not", () => {
+  assert.equal(classify("dzs7u3RWCYPg9d5qM9CaJsKso5c4nkKaT95P6Hspump", { symbol: "AU79", name: "UNITED GOLD RESERVE", fdvUsd: 1.17e9 }), "longtail");
+  assert.equal(classify("Cb8EzQFYhWhMoaLhf5CX6DinBHHyUR95DT3buQ8FtfEN", { symbol: "AU79", name: "UNITED GOLD RESERVE", fdvUsd: 3.1e9 }), "longtail");
+});
+
+test("a CoinGecko $1B+ coin's mint is a major whatever its pool FDV", () => {
+  assert.equal(classify("3ZLekZYq2qkZiSpnSvabjit34tUkjSwD1JFuW9as9wBG", { symbol: "wNEAR", name: "Wrapped NEAR fungible token", fdvUsd: 8e6, isMajor: true }), "major");
+});

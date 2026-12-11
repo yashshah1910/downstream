@@ -58,7 +58,7 @@ Destinations are classed in `src/tokens.ts` and `src/rwa.ts`:
 
 - **Long tail**: everything not listed below. The index is about these tokens.
 - **Same token**: buying back the token just sold.
-- **Majors**: a fixed list (JUP, JTO, PYTH, RAY, BONK, WIF, WBTC, cbBTC, PUMP and others), the Solana mint of any coin worth $1B or more on CoinGecko (bridged ZEC, for example, whatever its pool's FDV), and any token with FDV of $1B or more.
+- **Majors**: a fixed list (JUP, JTO, PYTH, RAY, BONK, WIF, WBTC, cbBTC, PUMP and others), and the Solana mint of any coin worth $1B or more on CoinGecko by market cap (bridged ZEC and wrapped NEAR, for example). A pool's FDV never makes a major: it is cheap to inflate on a thin float (a pump.fun "UNITED GOLD RESERVE" mint showed $1.2B) and it changes after the fact, which would reclassify past days.
 - **Tokenized stocks & gold**: Solana mints of coins in CoinGecko's own categories: `tokenized-stock`, `xstocks-ecosystem`, `bstocks-ecosystem`, `prestocks-ecosystem`, `ondo-tokenized-assets`, `remora-markets-tokenized-rstocks`, `tokenized-pre-ipo-stocks`, `openstock-ecosystem` and `commodity-backed-stablecoin`. These are mapped through `/coins/markets?category=` and `/coins/list?include_platform=true`; about 640 mints.
 - **LSTs**: JitoSOL, mSOL, bSOL, JupSOL, INF and others.
 - **Money** (never a destination): SOL, USDC, USDT and the other listed quote stablecoins, plus every Solana mint of a coin in CoinGecko's `stablecoins` category (gold-backed coins stay under tokenized assets). Selling a memecoin for a stablecoin such as CASH is an exit, not a purchase.

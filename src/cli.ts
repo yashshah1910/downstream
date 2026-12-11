@@ -5,6 +5,7 @@ import { hasProKey, ROOT } from "./config.ts";
 import { gtLimiter, proLimiter } from "./onchain.ts";
 import { sleep } from "./http.ts";
 import { runFollow } from "./follow.ts";
+import { refreshTokenizedAssets } from "./rwa.ts";
 import { addDays, dayOf } from "./days.ts";
 import { buildDay, writeSnapshot, fearGreed, OUT } from "./build.ts";
 import { writeNote } from "./report.ts";
@@ -84,8 +85,9 @@ async function main() {
       break;
     }
     case "build": {
-      // npm run build -- [day ...]   (default: the last 3 days)
+      // npm run build -- [day ...] [--refresh-classes]   (default: the last 3 days)
       const today = dayOf(Date.now() / 1000);
+      if (process.argv.includes("--refresh-classes")) await refreshTokenizedAssets(db, log, true);
       const days = process.argv.slice(3).filter((a) => /^\d{4}-\d{2}-\d{2}$/.test(a));
       for (const day of days.length ? days : [addDays(today, -2), addDays(today, -1), today]) {
         const snap = await buildDay(db, day);

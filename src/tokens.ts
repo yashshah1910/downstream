@@ -87,9 +87,6 @@ export interface TokenMeta {
   isMajor?: boolean;
 }
 
-/** FDV above which an unlisted token is treated as a major rather than long tail. */
-export const MAJOR_FDV_USD = 1_000_000_000;
-
 // xStocks (Backed) symbols end in "x" (NVDAx, TSLAx, SPYx); Ondo Global Markets end in "on".
 const STOCK_NAME = /\b(xstock|tokenized stock|backed|ondo global markets)\b/i;
 
@@ -100,7 +97,8 @@ export function classify(addr: string, meta?: TokenMeta): TokenClass {
   if (MAJOR[addr] || meta?.isMajor) return "major";
   if (meta?.isStock) return "stock";
   if (meta?.name && STOCK_NAME.test(meta.name)) return "stock";
-  if (meta?.fdvUsd && meta.fdvUsd >= MAJOR_FDV_USD) return "major";
+  // Pool FDV never makes a major: it is cheap to inflate on a thin float (one "UNITED GOLD RESERVE"
+  // pump.fun mint showed $1.2B), and it moves after the fact, which would reclassify past days.
   return "longtail";
 }
 

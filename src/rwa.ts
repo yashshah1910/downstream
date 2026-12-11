@@ -22,16 +22,17 @@ async function categoryIds(cat: string, into: Set<string>): Promise<void> {
   }
 }
 
-export async function refreshTokenizedAssets(db: Db, log: (s: string) => void = () => {}): Promise<number> {
+export async function refreshTokenizedAssets(db: Db, log: (s: string) => void = () => {}, force = false): Promise<number> {
   const last = (db.prepare(`SELECT MIN(m) m FROM (SELECT COALESCE(MAX(updated_at), 0) m FROM tokens WHERE class='stock'
     UNION ALL SELECT COALESCE(MAX(updated_at), 0) FROM tokens WHERE class='stable' UNION ALL SELECT COALESCE(MAX(updated_at), 0) FROM tokens WHERE class='major')`).get() as any)?.m ?? 0;
-  if (Date.now() / 1000 - last < 86_400) return 0;
+  if (!force && Date.now() / 1000 - last < 86_400) return 0;
   const ids = new Set<string>();
   for (const cat of STOCK_CATEGORIES) await categoryIds(cat, ids);
   const stableIds = new Set<string>();
   await categoryIds(STABLE_CATEGORY, stableIds);
   const majorIds = new Set<string>();
   const majorNames = new Set<string>(); // "symbol|name" of $1B+ coins, for bridged mints CoinGecko lists apart
+  const majorSymbols = new Set<string>();
   for (let page = 1; page <= 2; page++) {
     const rows: any[] = await pro("/coins/markets", { vs_currency: "usd", order: "market_cap_desc", per_page: 250, page });
     for (const r of rows) {
@@ -41,6 +42,7 @@ export async function refreshTokenizedAssets(db: Db, log: (s: string) => void = 
       if (/gold/i.test(r.name ?? "")) { ids.add(r.id); continue; }
       majorIds.add(r.id);
       majorNames.add(`${String(r.symbol).toLowerCase()}|${String(r.name).toLowerCase()}`);
+      majorSymbols.add(String(r.symbol).toLowerCase());
     }
     if (rows.length < 250 || (rows.at(-1)?.market_cap ?? 0) < MAJOR_MCAP_USD) break;
   }
@@ -68,7 +70,14 @@ export async function refreshTokenizedAssets(db: Db, log: (s: string) => void = 
   const setMajor = db.prepare("UPDATE tokens SET class='major', updated_at=? WHERE address=?");
   for (const t of unclassed) {
     if (launchpadFromMint(t.address) || !((t.fdv_usd ?? 0) >= 1e7)) continue;
-    if (majorNames.has(`${t.symbol.toLowerCase()}|${t.name.toLowerCase()}`)) { setMajor.run(ts, t.address); nMajor++; }
+    const sy = t.symbol.toLowerCase(), nm = t.name.toLowerCase();
+    if (majorNames.has(`${sy}|${nm}`)) { setMajor.run(ts, t.address); nMajor++; }
+  }
+  // Wrapped copies ("wNEAR", "Wrapped NEAR fungible token") match on the unwrapped symbol alone.
+  for (const t of unclassed) {
+    if (launchpadFromMint(t.address)) continue;
+    const m = /^w(.+)$/i.exec(t.symbol), sym = m?.[1].toLowerCase();
+    if (sym && majorSymbols.has(sym) && new RegExp(`^wrapped ${sym.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(t.name)) { setMajor.run(ts, t.address); nMajor++; }
   }
   log(`tokenized assets: ${ids.size} coins in stock/RWA categories, ${n} with a Solana mint; stablecoins: ${nStable} Solana mints; $1B+ coins: ${nMajor} Solana mints`);
   return n;
