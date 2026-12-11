@@ -49,14 +49,16 @@ export function writeNote(s: DaySnapshot, prev?: { retention: number; horizonHou
   // Weighted dollars are estimates until 90% of sampled sellers are examined: marked "~", as on the dashboard.
   const est = (v: number) => (showDollars(s) ? "" : "~") + usd(v);
   const apart = winLose && win.retentionCI && loss.retentionCI && (win.retentionCI[0] > loss.retentionCI[1] || loss.retentionCI[0] > win.retentionCI[1]);
+  // Who the headline is about: sellers found on the monitored pools (their exits count in any pool).
+  const onPools = s.source?.pools ? `Solana's ${s.source.pools} busiest long-tail pools` : "Solana's busiest long-tail pools";
   const parkedWord = h < 24 ? "not yet moved on from a pool's quote asset" : "parked in a pool's quote asset";
 
   const lines: string[] = [];
   lines.push(`# Where Solana's exit money went on ${dayLabel(s.day)}${status}`);
   lines.push("");
   lines.push(showDollars(s)
-    ? `Non-bot sellers took **${usd(c.exitUsdWeighted)}** out of long-tail Solana tokens. ${within}, **${pct(r.retention)}** of it was back in long-tail tokens${ci}${horizonNote}.${delta}`
-    : `${within}, **${pct(r.retention)}** of the money non-bot sellers took out of long-tail Solana tokens was back in long-tail tokens${ci}${horizonNote}; **${pct(r.byClass.longtail)}** in a different one.${delta}`);
+    ? `Non-bot sellers on ${onPools} took **${usd(c.exitUsdWeighted)}** out of long-tail tokens. ${within}, **${pct(r.retention)}** of it was back in long-tail tokens${ci}${horizonNote}.${delta}`
+    : `${within}, **${pct(r.retention)}** of the money non-bot sellers on ${onPools} took out of long-tail tokens was back in long-tail tokens${ci}${horizonNote}; **${pct(r.byClass.longtail)}** in a different one.${delta}`);
   lines.push("");
   if (s.final) lines.push(range[1] - range[0] < 0.005
     ? `- Matching sales to buys oldest-first or newest-first gives the same ${pct(range[0])}.`
@@ -74,7 +76,7 @@ export function writeNote(s: DaySnapshot, prev?: { retention: number; horizonHou
   if (act.length >= 2) lines.push(`- By activity: ${act.map((g) => `${g.group.split(" (")[0].toLowerCase()} sellers ${pct(g.retention)} (${g.wallets} wallets)`).join(", ")}.`);
   if (p) lines.push(`- Biggest single flow: ${sym(p.src)} → ${sym(p.dst)}, ${est(p.usd)} across ${p.wallets} wallet${p.wallets === 1 ? "" : "s"} (evidence: [sell](https://solscan.io/tx/${p.example.sellTx}), [buy](https://solscan.io/tx/${p.example.buyTx})).`);
   if (winLose) lines.push(`- Among sellers who had bought the token within the window, those at a profit put ${pct(win.retention)}${ciOf(win.retentionCI)} back into long-tail tokens and those at a loss ${pct(loss.retention)}${ciOf(loss.retentionCI)}${apart ? "" : ": not clearly different"}.`);
-  if (r.medianSeller != null) lines.push(`- The typical seller: the median seller put ${pct(r.medianSeller)} of their own exits back into long-tail tokens ${within.toLowerCase()}.${r.medianSeller > r.retention + 0.05 ? " Retention above is per dollar, so a few large cash-outs pull it down." : r.medianSeller < r.retention - 0.05 ? " Retention above is per dollar, so a few large, busy traders pull it up." : ""}`);
+  if (r.medianSeller != null) lines.push(`- The typical seller: the median seller put ${pct(r.medianSeller)} of their own exits back into long-tail tokens ${within.toLowerCase()}.${r.medianSeller > r.retention + 0.05 ? " Retention above is per dollar, so sellers who cash out larger sums pull it down." : r.medianSeller < r.retention - 0.05 ? " Retention above is per dollar, so busy traders moving larger sums pull it up." : ""}`);
   if (stock) lines.push(`- Memecoins → tokenized stocks: ${pct(s.stocks.share, 2)} of exit money bought them, led by ${sym(stock.token)} (${est(stock.usd)}).`);
   lines.push("");
   lines.push(`**Coverage.** ${s.tape.bots.toLocaleString("en")} automated wallets (bots, market makers), ${pct(botShare)} of exit dollars on the pool tape, are set aside. ` +
@@ -85,8 +87,8 @@ export function writeNote(s: DaySnapshot, prev?: { retention: number; horizonHou
   lines.push(`Method: FIFO proceeds tagging over each wallet's trades, 24-hour window. Data: CoinGecko API onchain trades.`);
 
   const thread: string[] = [];
-  thread.push(`Where did Solana's exit money go on ${dayLabel(s.day)}?\n\n${showDollars(s) ? `Non-bot sellers took ${usd(c.exitUsdWeighted)} out of long-tail tokens. ${within}, ${pct(r.retention)} was back in long-tail tokens.` : `${within}, ${pct(r.retention)} of what non-bot sellers took out of long-tail tokens was back in long-tail tokens.`}${s.final ? "" : " (provisional)"}${cuts.length > 1 ? ` Depending on where the bot line is drawn, ${pct(Math.min(...cuts))}–${pct(Math.max(...cuts))}.` : ""}\n\nWe followed the wallets. 🧵`);
-  thread.push(`How fast: the median seller who reloaded did it in ${mins(s.reload.medianMinutes)}${censored}.\n\n${within}: bought majors ${pct(r.byClass.major)}, bought tokenized stocks ${pct(r.byClass.stock, 1)}${(r.inTransit ?? 0) > 0.005 ? `, ${parkedWord} ${pct(r.inTransit)}` : ""}, not redeployed onchain ${pct(r.notRedeployed)}.`);
+  thread.push(`Where did Solana's exit money go on ${dayLabel(s.day)}?\n\n${showDollars(s) ? `Non-bot sellers on ${onPools} took ${usd(c.exitUsdWeighted)} out of long-tail tokens. ${within}, ${pct(r.retention)} was back in long-tail tokens.` : `${within}, ${pct(r.retention)} of what non-bot sellers on ${onPools} took out of long-tail tokens was back in long-tail tokens.`}${s.final ? "" : " (provisional)"}${cuts.length > 1 ? ` Depending on where the bot line is drawn, ${pct(Math.min(...cuts))}–${pct(Math.max(...cuts))}.` : ""}\n\nWe followed the wallets. 🧵`);
+  thread.push(`How fast: half of all reloads into another long-tail token came within ${mins(s.reload.medianMinutes)} of the sale${censored}.\n\n${within}: bought majors ${pct(r.byClass.major)}, bought tokenized stocks ${pct(r.byClass.stock, 1)}${(r.inTransit ?? 0) > 0.005 ? `, ${parkedWord} ${pct(r.inTransit)}` : ""}, not redeployed onchain ${pct(r.notRedeployed)}.`);
   if (m) thread.push(`Strongest magnet: $${sym(m.token)}, pulling ${est(m.usd)} of other tokens' exit money from ${m.wallets} wallets that had sold ${m.sources} different tokens.`);
   if (winLose) thread.push(apart
     ? `Winners vs losers (sellers who bought within the window): at a profit, ${pct(win.retention)} went back into the trenches; at a loss, ${pct(loss.retention)}. The intervals do not overlap.`

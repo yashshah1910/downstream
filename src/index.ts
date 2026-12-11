@@ -298,7 +298,8 @@ export function computeDayIndex(wallets: WalletInput[], opts: IndexOptions): Day
   })).sort((a, b) => b.usd - a.usd).slice(0, 40);
 
   const sources: Record<string, SourceDetail> = {};
-  for (const [token, s] of [...srcMap].sort((a, b) => b[1].exitUsd - a[1].exitUsd).slice(0, 60)) {
+  // Token pages follow the same three-wallet rule as the tables.
+  for (const [token, s] of [...srcMap].filter(([, s]) => s.wallets.size >= MIN_WALLETS).sort((a, b) => b[1].exitUsd - a[1].exitUsd).slice(0, 60)) {
     const all = [...s.dests].map(([d, v]) => ({ token: d, cls: destClass(token, d, opts.meta), usd: v.usd, wallets: v.wallets.size })).sort((a, b) => b.usd - a.usd);
     sources[token] = {
       exitUsd: s.exitUsd, wallets: s.wallets.size,

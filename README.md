@@ -56,7 +56,7 @@ Other commands:
 
 Without a key, `npm run collect` still runs against the public GeckoTerminal API and records the pool tape. Following wallets needs the key.
 
-The defaults keep within the Analyst plan's limits: about 15 calls a minute for the tape and up to 40 for follow-ups, roughly 40k calls a day, well under 500 RPM and 500k a month. Change `TAPE_RPM` and `FOLLOW_RPM` in `.env` to adjust.
+The defaults stay far under the Analyst plan's 500 calls a minute: 15 a minute for the tape and at most 40 for follow-ups. Measured use is about 22k tape calls and 7k–10k follow-up calls a day, so about 30k a day. That suits a week-long run; running a whole month at that pace would come to about 900k calls, above the plan's 500k a month. For a month-long run, set `TAPE_RPM=6` in `.env` (about 9k tape calls a day), which keeps the total near 500k. A backfill of one past day costs a few thousand calls.
 
 ## How it works
 

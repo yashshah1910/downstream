@@ -26,7 +26,7 @@ function snapshot(final: boolean, followRate = 1): DaySnapshot {
 
 test("the note states the headline from the snapshot's own numbers", () => {
   const { markdown, thread } = writeNote(snapshot(true), { retention: 0.5 });
-  assert.match(markdown, /Non-bot sellers took \*\*\$2\.0k\*\* out of long-tail Solana tokens/);
+  assert.match(markdown, /Non-bot sellers on Solana's 100 busiest long-tail pools took \*\*\$2\.0k\*\* out of long-tail tokens/);
   assert.match(markdown, /oldest-first or newest-first gives 60%–70%/);
   assert.match(markdown, /\*\*70%\*\* of it was back/);
   assert.match(markdown, /up 20\.0 points from the day before/);
@@ -45,7 +45,7 @@ test("a provisional day says so", () => {
 test("the dollar total waits until 90% of sampled sellers are followed", () => {
   const { markdown, thread } = writeNote(snapshot(true, 0.5));
   assert.ok(!/\$2\.0k/.test(markdown.split("\n")[2]), "no dollar figure in the headline");
-  assert.match(markdown, /\*\*70%\*\* of the money non-bot sellers took out/);
+  assert.match(markdown, /\*\*70%\*\* of the money non-bot sellers on Solana's 100 busiest long-tail pools took out/);
   assert.match(markdown, /once 90% of sampled sellers are followed/);
   assert.ok(!/\$2\.0k/.test(thread[0]));
 });
