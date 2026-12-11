@@ -1,23 +1,27 @@
 Where did Solana's exit money go on 10 Dec 2026?
 
-Within an hour, 40% of what non-bot sellers took out of long-tail tokens was back in long-tail tokens. (provisional) Depending on where the bot line is drawn, 36%–44%.
+Non-bot sellers took $10.1M out of long-tail tokens. Within 6 hours, 61% was back in long-tail tokens. (provisional) Depending on where the bot line is drawn, 57%–65%.
 
 We followed the wallets. 🧵
 
 ---
 
-How fast: the median seller who reloaded did it in 12 min (counting only reloads within an hour).
+How fast: the median seller who reloaded did it in 27 min (counting only reloads within 6 hours).
 
-Within an hour: bought majors 0%, bought tokenized stocks 0.3%, not yet moved on from a pool's quote asset 8%, not redeployed onchain 51%.
-
----
-
-Strongest magnet: $TWO, pulling ~$85k of other tokens' exit money from 44 wallets that had sold 59 different tokens.
+Within 6 hours: bought majors 0%, bought tokenized stocks 0.3%, not yet moved on from a pool's quote asset 8%, not redeployed onchain 30%.
 
 ---
 
-Winners vs losers (sellers who bought within the window): 45% at a profit, 52% at a loss. Not clearly different: taking a loss didn't drive people out.
+Strongest magnet: $TWO, pulling $125k of other tokens' exit money from 133 wallets that had sold 174 different tokens.
 
 ---
 
-Built on @coingecko_api onchain trades: each flow links two Solana trades by the same wallet; 49/50 pairs, sampled by dollars, were confirmed onchain. Method and open data in the repo. @superteam
+Winners vs losers (sellers who bought within the window): 72% at a profit, 74% at a loss. Not clearly different: taking a loss didn't drive people out.
+
+---
+
+The typical seller is stickier than the typical dollar: the median seller put 69% of their exits back into long-tail tokens within 6 hours, against 61% of all exit dollars.
+
+---
+
+Built on @coingecko_api onchain trades: each flow links two Solana trades by the same wallet; 47/50 pairs, sampled by dollars, were confirmed onchain. Method and open data in the repo. @superteam

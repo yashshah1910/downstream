@@ -1,27 +1,27 @@
 Where did Solana's exit money go on 9 Dec 2026?
 
-Within 24 hours, 79% of what non-bot sellers took out of long-tail tokens was back in long-tail tokens. (provisional) Depending on where the bot line is drawn, 74%–82%.
+Non-bot sellers took $15.2M out of long-tail tokens. Within 24 hours, 77% was back in long-tail tokens. Depending on where the bot line is drawn, 72%–80%.
 
 We followed the wallets. 🧵
 
 ---
 
-How fast: the median seller who reloaded did it in 33 min.
+How fast: the median seller who reloaded did it in 39 min.
 
-Within 24 hours: bought majors 1%, bought tokenized stocks 0.6%, parked in a pool's quote asset 3%, not redeployed onchain 17%.
-
----
-
-Strongest magnet: $TWO, pulling ~$225k of other tokens' exit money from 284 wallets that had sold 310 different tokens.
+Within 24 hours: bought majors 1%, bought tokenized stocks 0.5%, parked in a pool's quote asset 3%, not redeployed onchain 19%.
 
 ---
 
-Winners vs losers (sellers who bought within the window): 87% at a profit, 91% at a loss. Not clearly different: taking a loss didn't drive people out.
+Strongest magnet: $TWO, pulling $280k of other tokens' exit money from 562 wallets that had sold 566 different tokens.
 
 ---
 
-The typical seller is stickier than the typical dollar: the median seller put 97% of their exits back into long-tail tokens within 24 hours, against 79% of all exit dollars.
+Winners vs losers (sellers who bought within the window): at a profit, 86% went back into the trenches; at a loss, 89%. The intervals do not overlap.
 
 ---
 
-Built on @coingecko_api onchain trades: each flow links two Solana trades by the same wallet; 48/50 pairs, sampled by dollars, were confirmed onchain. Method and open data in the repo. @superteam
+The typical seller is stickier than the typical dollar: the median seller put 93% of their exits back into long-tail tokens within 24 hours, against 77% of all exit dollars.
+
+---
+
+Built on @coingecko_api onchain trades: each flow links two Solana trades by the same wallet; 50/50 pairs, sampled by dollars, were confirmed onchain. Method and open data in the repo. @superteam
