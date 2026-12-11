@@ -1,27 +1,23 @@
 Where did Solana's exit money go on 10 Dec 2026?
 
-Non-bot sellers took $10.1M out of long-tail tokens. Within 6 hours, 61% was back in long-tail tokens. (provisional) Depending on where the bot line is drawn, 57%–65%.
+Within 12 hours, 67% of what non-bot sellers on Solana's 176 busiest long-tail pools took out of long-tail tokens was back in long-tail tokens. (provisional) Depending on the follow-up bot pace, 62%–70%.
 
-We followed the wallets. 🧵
-
----
-
-How fast: the median seller who reloaded did it in 27 min (counting only reloads within 6 hours).
-
-Within 6 hours: bought majors 0%, bought tokenized stocks 0.3%, not yet moved on from a pool's quote asset 8%, not redeployed onchain 30%.
+We followed the wallet…
 
 ---
 
-Strongest magnet: $TWO, pulling $125k of other tokens' exit money from 133 wallets that had sold 174 different tokens.
+How fast: half of all reloads into another long-tail token came within 29 min of the sale (counting only reloads within 12 hours).
+
+Within 12 hours: bought majors 1%, bought tokenized stocks 0.4%, not yet moved on from a pool's quote asset 9%, not redeployed onchain 23%.
 
 ---
 
-Winners vs losers (sellers who bought within the window): 72% at a profit, 74% at a loss. Not clearly different: taking a loss didn't drive people out.
+Strongest magnet: $QEPE, pulling ~$489k of other tokens' exit money from 654 wallets that had sold 419 different tokens.
 
 ---
 
-The typical seller is stickier than the typical dollar: the median seller put 69% of their exits back into long-tail tokens within 6 hours, against 61% of all exit dollars.
+Winners vs losers (sellers who bought within the window): at a profit, 74% went back into the trenches; at a loss, 78%. The intervals do not overlap.
 
 ---
 
-Built on @coingecko_api onchain trades: each flow links two Solana trades by the same wallet; 47/50 pairs, sampled by dollars, were confirmed onchain. Method and open data in the repo. @superteam
+Built on @coingecko_api onchain trades: each flow links two Solana trades by the same wallet; 46/50 pairs, sampled by dollars, were confirmed onchain. Method and open data in the repo. @superteam
