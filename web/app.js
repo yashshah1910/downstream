@@ -431,6 +431,8 @@ $("#wallet-form").addEventListener("submit", async (e) => {
   out.innerHTML = `<p class="note">Reading the last 7 days of trades for this wallet…</p>`;
   try {
     const r = await fetch(`api/wallet/${encodeURIComponent(addr)}`);
+    // A static copy of the dashboard (no server) has no lookup endpoint: say so plainly.
+    if (!(r.headers.get("content-type") ?? "").includes("json")) throw new Error("The wallet lookup runs on the Downstream server (npm start), which holds the CoinGecko key. This copy of the dashboard is static, so it can show the daily index but not look up a wallet.");
     const w = await r.json();
     if (!r.ok) throw new Error(w.error || "Lookup failed.");
     if (!w.exits) { out.innerHTML = `<p>This wallet sold no long-tail Solana tokens in the last 7 days (${w.trades} trades seen), so there is no flow to compare.</p>`; return; }
