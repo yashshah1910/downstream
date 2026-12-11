@@ -8,6 +8,9 @@ const CLASS_LABEL = {
 };
 /** Under a 24-hour horizon, proceeds still in a pool's quote asset have not moved on yet: not "parked". */
 const shortH = () => (DAY?.rates?.horizonHours ?? 24) < 24;
+/** Labels for the river's right side on a phone, where the full ones do not fit. */
+const SHORT_CLASS = { major: "Majors", stock: "Stocks", lst: "Staking", none: "Not redeployed" };
+Object.defineProperty(SHORT_CLASS, "transit", { enumerable: true, get: () => (shortH() ? "Not moved on" : "Parked") });
 const classLabel = (c) => (c === "transit" && shortH() ? "Not yet moved on from a pool's quote asset" : CLASS_LABEL[c]);
 
 const fmtUsdExact = (v) => {
@@ -171,15 +174,15 @@ function renderRiver() {
   const narrow = el.clientWidth < 640;
   const W = Math.max(narrow ? 360 : 640, el.clientWidth), H = Math.max(360, Math.min(560, 64 * Math.max(rows.length, cols.length)));
   const nodes = [
-    ...rows.map((r, i) => ({ id: `s${i}`, name: r === "Other DEX" ? "Other DEX tokens" : r === "Other launchpads" ? "Other launchpads" : `${r} tokens`, side: "src" })),
-    ...cols.map((d, j) => ({ id: `d${j}`, name: d.label, cls: d.cls, side: "dst" })),
+    ...rows.map((r, i) => ({ id: `s${i}`, name: r === "Other DEX" ? "Other DEX tokens" : r === "Other launchpads" ? "Other launchpads" : `${r} tokens`, short: r === "Other launchpads" ? "Other pads" : r, side: "src" })),
+    ...cols.map((d, j) => ({ id: `d${j}`, name: d.label, short: d.cls === "longtail" ? d.label.replace(/ tokens$/, "").replace(/^Tokens on other launchpads$/, "Other pads") : SHORT_CLASS[d.cls] ?? d.label, cls: d.cls, side: "dst" })),
   ];
   const links = [];
   usd.forEach((row, i) => row.forEach((v, j) => { if (v > 0) links.push({ source: `s${i}`, target: `d${j}`, value: v, cls: cols[j].cls }); }));
   const sk = d3.sankey().nodeId((d) => d.id).nodeWidth(10).nodePadding(22).nodeSort(null)
-    .extent([[narrow ? 96 : 160, 10], [W - (narrow ? 120 : 240), H - 10]]);
+    .extent([[narrow ? 78 : 160, 10], [W - (narrow ? 96 : 240), H - 10]]);
   const g = sk({ nodes: nodes.map((d) => ({ ...d })), links: links.map((d) => ({ ...d })) });
-  const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${W} ${H}`);
+  const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${W} ${H}`).classed("narrow", narrow);
   const tip = tooltip();
   svg.append("g").selectAll("path").data(g.links).join("path").attr("class", "link")
     .attr("d", d3.sankeyLinkHorizontal()).attr("fill", "none")
@@ -189,11 +192,12 @@ function renderRiver() {
   const node = svg.append("g").selectAll("g").data(g.nodes).join("g");
   node.append("rect").attr("x", (d) => d.x0).attr("y", (d) => d.y0).attr("width", (d) => d.x1 - d.x0).attr("height", (d) => Math.max(1, d.y1 - d.y0))
     .attr("fill", (d) => (d.side === "src" ? css("--ink") : css(CLASS_COLOR[d.cls]))).attr("rx", 2);
-  const lx = (d) => (d.side === "src" ? d.x0 - 10 : d.x1 + 10);
+  const lx = (d) => (d.side === "src" ? d.x0 - (narrow ? 6 : 10) : d.x1 + (narrow ? 6 : 10));
   const label = node.append("text").attr("x", lx).attr("y", (d) => (d.y0 + d.y1) / 2).attr("text-anchor", (d) => (d.side === "src" ? "end" : "start"));
-  label.append("tspan").attr("class", "node-label").attr("dy", "-0.15em").text((d) => d.name);
+  label.append("tspan").attr("class", "node-label").attr("dy", "-0.15em").text((d) => (narrow ? d.short : d.name));
+  label.append("title").text((d) => d.name);
   label.append("tspan").attr("class", "node-value").attr("x", lx).attr("dy", "1.25em")
-    .text((d) => (showDollars() ? `${fmtUsd(d.value)} · ` : "") + pct(d.value / (DAY.launchpads.exitUsd.reduce((a, v) => a + v, 0) || 1)));
+    .text((d) => (showDollars() && !narrow ? `${fmtUsd(d.value)} · ` : "") + pct(d.value / (DAY.launchpads.exitUsd.reduce((a, v) => a + v, 0) || 1)));
   $("#river-cap").textContent = `Left: the launchpad each sold token was launched on. Right: what its sellers bought with the proceeds ${horizon()}${DAY.final ? "" : `, over the exits followed that long, like the headline`}. Width is dollars, weighted to stand for all non-bot sellers on the tape. Launchpads under 4% are grouped; majors, stocks or staking under 1% are left out here and shown in the matrix below.`;
 }
 
