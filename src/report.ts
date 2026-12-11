@@ -27,17 +27,36 @@ export function showDollars(s: DaySnapshot): boolean {
   return (s.sampling.followRate ?? 0) >= DOLLAR_HEADLINE_MIN_FOLLOW;
 }
 
-export function writeNote(s: DaySnapshot, prev?: { retention: number; horizonHours?: number } | null): Note {
+/** Length as X counts it: most Latin text and punctuation weigh 1, everything else (emoji, CJK) weighs 2. */
+export function xLength(t: string): number {
+  let n = 0;
+  for (const ch of t) {
+    const c = ch.codePointAt(0)!;
+    n += c <= 4351 || (c >= 8192 && c <= 8205) || (c >= 8208 && c <= 8223) || (c >= 8242 && c <= 8247) ? 1 : 2;
+  }
+  return n;
+}
+
+/** Cut a tweet to fit 280 as X counts it, at a word boundary. */
+function fitTweet(t: string): string {
+  if (xLength(t) <= 280) return t;
+  let out = "";
+  for (const w of t.split(/(?<=\s)/)) { if (xLength(out + w) > 278) break; out += w; }
+  return out.trimEnd() + "…";
+}
+
+export function writeNote(s: DaySnapshot, prev?: { retention: number; horizonHours?: number; final?: boolean } | null): Note {
   const r = s.rates, c = s.coverage;
   const sym = (a: string) => symbolOf(s, a);
   const status = s.final ? "" : " (provisional: the 24-hour window is still open for some exits)";
-  const seenTo = s.observedThrough ? new Date(s.observedThrough * 1000).toISOString().slice(11, 16) : null;
+  const seenTo = s.observedThrough ? `${dayLabel(new Date(s.observedThrough * 1000).toISOString().slice(0, 10)).replace(/ \d{4}$/, "")} ${new Date(s.observedThrough * 1000).toISOString().slice(11, 16)}` : null;
   const h = r.horizonHours ?? 24;
   const within = h === 24 ? "Within 24 hours" : h === 1 ? "Within an hour" : `Within ${h} hours`;
   const horizonNote = s.final ? "" : ` (provisional: measured over exits followed for at least ${h === 1 ? "an hour" : `${h} hours`}, ${pct(r.horizonCoverage ?? 0)} of exit dollars; trades seen to ${seenTo ?? "now"} UTC)`;
   const cuts = s.sensitivity.botCutoffs.map((b) => b.retention);
   const ci = r.retentionCI ? ` (95% interval ${pct(r.retentionCI[0])}–${pct(r.retentionCI[1])} from sampling${cuts.length > 1 ? `; ${pct(Math.min(...cuts))}–${pct(Math.max(...cuts))} across follow-up bot paces` : ""})` : "";
   if (prev && (prev.horizonHours ?? 24) !== (r.horizonHours ?? 24)) prev = null; // never compare across horizons
+  if (prev && (!s.final || prev.final === false)) prev = null; // nor a provisional reading with a final one
   const delta = prev ? ` That is ${Math.abs(r.retention - prev.retention) < 0.005 ? "unchanged" : `${r.retention > prev.retention ? "up" : "down"} ${Math.abs((r.retention - prev.retention) * 100).toFixed(1)} points`} from the day before.` : "";
   const m = s.magnets[0], f = s.feeders[0], p = s.pairs[0];
   const [win, loss] = s.winnersLosers;
@@ -87,7 +106,8 @@ export function writeNote(s: DaySnapshot, prev?: { retention: number; horizonHou
   lines.push(`Method: FIFO proceeds tagging over each wallet's trades, 24-hour window. Data: CoinGecko API onchain trades.`);
 
   const thread: string[] = [];
-  thread.push(`Where did Solana's exit money go on ${dayLabel(s.day)}?\n\n${showDollars(s) ? `Non-bot sellers on ${onPools} took ${usd(c.exitUsdWeighted)} out of long-tail tokens. ${within}, ${pct(r.retention)} was back in long-tail tokens.` : `${within}, ${pct(r.retention)} of what non-bot sellers on ${onPools} took out of long-tail tokens was back in long-tail tokens.`}${s.final ? "" : " (provisional)"}${cuts.length > 1 ? ` Depending on the follow-up bot pace, ${pct(Math.min(...cuts))}–${pct(Math.max(...cuts))}.` : ""}\n\nWe followed the wallets. 🧵`);
+  thread.push(`Where did Solana's exit money go on ${dayLabel(s.day)}?\n\n${showDollars(s) ? `Non-bot sellers on ${onPools} took ${usd(c.exitUsdWeighted)} out of long-tail tokens. ${within}, ${pct(r.retention)} was back in long-tail tokens.` : `${within}, ${pct(r.retention)} of what non-bot sellers on ${onPools} took out of long-tail tokens was back in long-tail tokens.`}${s.final ? "" : " (provisional)"}\n\nWe followed the wallets. 🧵`);
+  if (cuts.length > 1) thread.push(`Bots and market makers, ${pct(botShare)} of exit dollars on the pool tape, are set aside. Depending on how many trades a day mark a wallet as one, the figure is ${pct(Math.min(...cuts))}–${pct(Math.max(...cuts))}.`);
   thread.push(`How fast: half of all reloads into another long-tail token came within ${mins(s.reload.medianMinutes)} of the sale${censored}.\n\n${within}: bought majors ${pct(r.byClass.major)}, bought tokenized stocks ${pct(r.byClass.stock, 1)}${(r.inTransit ?? 0) > 0.005 ? `, ${parkedWord} ${pct(r.inTransit)}` : ""}, not redeployed onchain ${pct(r.notRedeployed)}.`);
   if (m) thread.push(`Strongest magnet: $${sym(m.token)}, pulling ${est(m.usd)} of other tokens' exit money from ${m.wallets} wallets that had sold ${m.sources} different tokens.`);
   if (winLose) thread.push(apart
@@ -95,5 +115,5 @@ export function writeNote(s: DaySnapshot, prev?: { retention: number; horizonHou
     : `Winners vs losers (sellers who bought within the window): ${pct(win.retention)} at a profit, ${pct(loss.retention)} at a loss. Not clearly different: taking a loss didn't drive people out.`);
   if (r.medianSeller != null && r.medianSeller > r.retention + 0.05) thread.push(`The typical seller is stickier than the typical dollar: the median seller put ${pct(r.medianSeller)} of their exits back into long-tail tokens ${within.toLowerCase()}, against ${pct(r.retention)} of all exit dollars.`);
   thread.push(`Built on @coingecko_api onchain trades: each flow links two Solana trades by the same wallet${s.verification?.checked ? `; ${s.verification.ok}/${s.verification.checked} pairs, sampled by dollars, were confirmed onchain` : ""}. Method and open data in the repo. @superteam`);
-  return { markdown: lines.join("\n") + "\n", thread: thread.map((t) => (t.length <= 280 ? t : t.slice(0, 277) + "…")) };
+  return { markdown: lines.join("\n") + "\n", thread: thread.map(fitTweet) };
 }

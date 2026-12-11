@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { computeDayIndex } from "../src/index.ts";
-import { writeNote } from "../src/report.ts";
+import { writeNote, xLength } from "../src/report.ts";
 import type { DaySnapshot } from "../src/build.ts";
 
 const SOL = "So11111111111111111111111111111111111111112";
@@ -33,13 +33,25 @@ test("the note states the headline from the snapshot's own numbers", () => {
   assert.match(markdown, /Strongest magnet: \*\*BBB\*\*/);
   assert.match(markdown, /48 of 50 sampled sell and buy trades re-checked/);
   assert.ok(!/undefined|NaN/.test(markdown + thread.join("")));
-  for (const post of thread) assert.ok(post.length <= 280, `post too long: ${post.length}`);
+  for (const post of thread) assert.ok(xLength(post) <= 280, `post too long: ${xLength(post)}`);
 });
 
-test("a provisional day says so", () => {
-  const { markdown, thread } = writeNote(snapshot(false));
+test("a provisional day says so, and is not compared with a final one", () => {
+  const { markdown, thread } = writeNote(snapshot(false), { retention: 0.5, final: true });
   assert.match(markdown, /provisional/);
   assert.match(thread[0], /provisional/);
+  assert.ok(!/from the day before/.test(markdown));
+  assert.match(markdown, /trades seen to 10 Dec 20:00 UTC/);
+});
+
+test("the thread's opener keeps its hook within X's 280, emoji counted double", () => {
+  const s = snapshot(false);
+  s.source.pools = 176;
+  s.sensitivity.botCutoffs = [75, 150, 450].map((perDay) => ({ perDay, wallets: 3, retention: 0.7, headline: perDay === 150 }));
+  const { thread } = writeNote(s);
+  assert.ok(thread[0].endsWith("🧵"), thread[0]);
+  for (const post of thread) assert.ok(xLength(post) <= 280 && !post.endsWith("…"), `post cut: ${post}`);
+  assert.equal(xLength("a🧵"), 3);
 });
 
 test("the dollar total waits until 90% of sampled sellers are followed", () => {
