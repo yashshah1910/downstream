@@ -89,6 +89,16 @@ export function openDb(path = config.dbPath): Db {
       note      TEXT
     );
 
+    -- Tape windows a backfill could not finish (page cap hit): the tape is incomplete there for that pool.
+    CREATE TABLE IF NOT EXISTS tape_gaps (
+      pool     TEXT NOT NULL,
+      from_ts  INTEGER NOT NULL,
+      to_ts    INTEGER NOT NULL,
+      rows     INTEGER,
+      recorded_at INTEGER NOT NULL,
+      PRIMARY KEY (pool, from_ts)
+    );
+
     CREATE TABLE IF NOT EXISTS verifications (
       sell_tx   TEXT NOT NULL,
       buy_tx    TEXT NOT NULL,

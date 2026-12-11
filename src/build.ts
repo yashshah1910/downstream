@@ -132,7 +132,8 @@ export interface DaySnapshot extends DayIndex {
   tokens: Record<string, { symbol: string | null; name: string | null; cls: string; fdvUsd: number | null }>;
   verification: { checked: number; ok: number; failures: { sellTx: string; buyTx: string; detail: string }[]; rpc: string } | null;
   backfill: boolean;
-  source: { pools: number; liveFrom: number };
+  /** pools: distinct pools on the day's tape; hourlyPools: per UTC hour; capped: pool-hours a backfill could not finish. */
+  source: { pools: number; liveFrom: number; hourlyPools: number[]; capped: { pool: string; from: number; rows: number }[] };
   inProgress: boolean;
   /** Median time (unix s) up to which followed wallets' trades are known; on a provisional day, numbers hold "so far". */
   observedThrough: number | null;
@@ -180,6 +181,11 @@ export async function buildDay(db: Db, day: string, enrich = hasProKey(), verify
   }
   const firstTape = (db.prepare("SELECT MIN(first_seen) m FROM pools").get() as any).m ?? 0;
   const tapePools = (db.prepare("SELECT COUNT(DISTINCT pool) n FROM trades WHERE source='pool' AND ts >= ? AND ts < ?").get(dayStart(day), dayStart(day) + DAY) as any).n ?? 0;
+  const hourlyPools = new Array(24).fill(0);
+  for (const r of db.prepare(`SELECT CAST((ts - ?) / 3600 AS INTEGER) h, COUNT(DISTINCT pool) n FROM trades
+      WHERE source='pool' AND ts >= ? AND ts < ? GROUP BY h`).all(dayStart(day), dayStart(day), dayStart(day) + DAY) as any[]) hourlyPools[r.h] = r.n;
+  const capped = (db.prepare("SELECT pool, from_ts, rows FROM tape_gaps WHERE from_ts >= ? AND from_ts < ? ORDER BY from_ts")
+    .all(dayStart(day), dayStart(day) + DAY) as any[]).map((r) => ({ pool: r.pool, from: r.from_ts, rows: r.rows }));
   return {
     ...fifo,
     day,
@@ -201,7 +207,7 @@ export async function buildDay(db: Db, day: string, enrich = hasProKey(), verify
     verification,
     backfill: firstTape > dayStart(day) + 3600,
     /** Where the tape came from: live polling began at liveFrom; anything earlier was backfilled. */
-    source: { pools: tapePools, liveFrom: firstTape },
+    source: { pools: tapePools, liveFrom: firstTape, hourlyPools, capped },
     /** Built before the day ended: the tape itself is still growing. */
     inProgress: Date.now() / 1000 < dayStart(day) + DAY,
     observedThrough: inputs.length ? [...inputs.map((w) => w.observedUntil)].sort((a, b) => a - b)[Math.floor(inputs.length / 2)] : null,

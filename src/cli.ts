@@ -76,8 +76,11 @@ async function main() {
       break;
     }
     case "backfill": {
-      // npm run backfill -- 2026-12-08 2026-12-09
-      for (const day of process.argv.slice(3)) log(`backfill ${day}: ${await backfillDay(db, day, log)} trades`);
+      // npm run backfill -- 2026-12-08 2026-12-09 [--pools addr,addr]
+      const args = process.argv.slice(3);
+      const pi = args.indexOf("--pools");
+      const only = pi >= 0 ? new Set(args[pi + 1].split(",")) : undefined;
+      for (const day of args.filter((a) => /^\d{4}-\d{2}-\d{2}$/.test(a))) log(`backfill ${day}: ${await backfillDay(db, day, log, only)} trades`);
       break;
     }
     case "build": {

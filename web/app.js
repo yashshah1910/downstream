@@ -35,9 +35,12 @@ const sourceNote = () => {
   if (!DAY.backfill || !src) return "";
   const at = new Date(src.liveFrom * 1000).toISOString();
   const when = `${dayLabel(at.slice(0, 10))} at ${at.slice(11, 16)} UTC`;
-  return src.liveFrom >= d0 + 86400
-    ? ` This day was backfilled after the fact from the ${src.pools} pools that traded it among those monitored when live collection began (${when}); pools that died before then are missing.`
-    : ` Live collection began ${when}; earlier trades were backfilled from the ${src.pools} pools still monitored then, so short-lived pools are under-counted.`;
+  const hp = (src.hourlyPools ?? []).filter((n) => n > 0);
+  const perHour = hp.length ? ` (${Math.min(...hp)}–${Math.max(...hp)} of them trading in any one hour)` : "";
+  const capped = src.capped?.length ? ` ${src.capped.length} pool-hours were too busy to fetch in full and are incomplete.` : "";
+  return (src.liveFrom >= d0 + 86400
+    ? ` This day was backfilled after the fact from the ${src.pools} pools${perHour} that traded it among those still monitored when it was backfilled (live collection began ${when}); pools that had died by then are missing.`
+    : ` Live collection began ${when}; the rest of the day was backfilled from the ${src.pools} pools${perHour} still monitored at backfill time, so short-lived pools are under-counted.`) + capped;
 };
 const showDollars = () => (DAY.sampling?.followRate ?? 0) >= 0.9;
 /** The headline horizon in words: "within 24 hours" on a final day, shorter on a provisional one. */
