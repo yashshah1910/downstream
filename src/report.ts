@@ -65,8 +65,8 @@ export function writeNote(s: DaySnapshot, prev?: { retention: number; horizonHou
     : `- Matching sales to buys oldest-first or newest-first gives ${pct(range[0])}–${pct(range[1])}.`);
   lines.push(`- Bought any token: ${pct(r.redeployed)}. Majors ${pct(r.byClass.major)}, tokenized stocks and gold ${pct(r.byClass.stock, 1)}, liquid staking ${pct(r.byClass.lst, 1)}.`);
   if ((r.inTransit ?? 0) > 0.005) lines.push(h < 24
-    ? `- Still in the pool's quote asset (WBTC, a stock) ${within.toLowerCase()}, not yet moved on: ${pct(r.inTransit)}.`
-    : `- Parked in the pool's quote asset (WBTC, a stock) for the whole window, with no onward trade CoinGecko indexed: ${pct(r.inTransit)}.`);
+    ? `- Still in the pool's quote asset (a non-money quote such as WBTC or a tokenized stock) ${within.toLowerCase()}, not yet moved on: ${pct(r.inTransit)}.`
+    : `- Parked in the pool's quote asset (a non-money quote such as WBTC or a tokenized stock) for the whole window, with no onward trade CoinGecko indexed: ${pct(r.inTransit)}.`);
   lines.push(`- Not redeployed onchain ${within.toLowerCase()}: ${pct(r.notRedeployed)}.`);
   const censored = h < 24 ? ` (counting only reloads ${within.toLowerCase()})` : "";
   lines.push(`- Median time from a sale to the next long-tail buy: ${mins(s.reload.medianMinutes)}${censored}. Within one hour, ${pct(r.byLag.find((l) => l.within === "1h")?.retention ?? 0)} was already back.`);
