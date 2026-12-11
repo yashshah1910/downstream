@@ -43,7 +43,7 @@ const sourceNote = () => {
   const capped = src.capped?.length ? ` ${src.capped.length} pool-hours were too busy to fetch in full and are incomplete.` : "";
   return (src.liveFrom >= d0 + 86400
     ? ` This day was backfilled after the fact from the ${src.pools} pools${perHour} that traded it among those still monitored when it was backfilled (live collection began ${when}); pools that had died by then are missing.`
-    : ` Live collection began ${when}; the rest of the day was backfilled from the ${src.pools} pools${perHour} still monitored at backfill time, so short-lived pools are under-counted.`) + capped;
+    : ` Live collection began ${when}; the hours before that were backfilled from the pools still monitored at backfill time, so short-lived pools are under-counted. In all, ${src.pools} pools appear on the day's tape${perHour}.`) + capped;
 };
 /** Who the headline is about: sellers found on the monitored pools (their exits count in any pool). */
 const onPools = () => (DAY.source?.pools ? `Solana's ${DAY.source.pools} busiest long-tail pools` : "Solana's busiest long-tail pools");
@@ -113,7 +113,8 @@ async function load(day) {
 
 function renderLede() {
   const r = DAY.rates, c = DAY.coverage;
-  const seenTo = DAY.observedThrough ? new Date(DAY.observedThrough * 1000).toISOString().slice(11, 16) : null;
+  const seenAt = DAY.observedThrough ? new Date(DAY.observedThrough * 1000).toISOString() : null;
+  const seenTo = seenAt ? `${dayLabel(seenAt.slice(0, 10)).replace(/ \d{4}$/, "")} ${seenAt.slice(11, 16)}` : null;
   const within = horizon();
   $("#lede").textContent = showDollars()
     ? `On ${dayLabel(DAY.day)}, non-bot sellers on ${onPools()} took ${fmtUsd(c.exitUsdWeighted)} out of long-tail tokens. ${within[0].toUpperCase() + within.slice(1)}, ${pct(r.retention)} of it was back in long-tail tokens; ${pct(r.byClass.longtail)} in a different one.`
@@ -126,7 +127,7 @@ function renderLede() {
     `Retention${ci}: ${pct(r.byClass.longtail)} into other long-tail tokens and ${pct(r.byClass.same)} back into the token just sold. ${pct(r.redeployed)} bought some token, including ${pct(r.byClass.major)} majors and ${pct(r.byClass.stock, 1)} tokenized stocks; ${r.inTransit > 0.005 ? ((r.horizonHours ?? 24) < 24 ? `${pct(r.inTransit)} was still in the pool's quote asset (a non-money quote such as WBTC or a tokenized stock), not yet moved on, and ` : `${pct(r.inTransit)} stayed parked in the pool's quote asset (a non-money quote such as WBTC or a tokenized stock) with no onward trade CoinGecko indexed, and `) : ""}${pct(r.notRedeployed)} was not redeployed onchain ${within}. Median reload: ${mins(DAY.reload.medianMinutes)}${(r.horizonHours ?? 24) < 24 ? ` (among reloads ${within})` : ""}.`;
   $("#lede-meta").textContent =
     `Bots and market makers, ${pct(t.exitUsd ? t.botExitUsd / t.exitUsd : 0)} of exit dollars on the tape, are set aside. ` +
-    `${examined.toLocaleString()}${smp?.sampled ? ` of ${smp.sampled.toLocaleString()}` : ""} sampled sellers examined (${(smp?.followed ?? c.wallets).toLocaleString()} people followed, ${(smp?.bots ?? 0).toLocaleString()} found to be bots).` +
+    `${examined.toLocaleString()}${smp?.sampled ? ` of ${smp.sampled.toLocaleString()}` : ""} sampled sellers examined (${(smp?.followed ?? c.wallets).toLocaleString()} people followed, ${c.wallets.toLocaleString()} of them with a long-tail exit that day; ${(smp?.bots ?? 0).toLocaleString()} found to be bots).` +
     sourceNote() +
     (showDollars() ? "" : " Dollar figures are estimates (marked ~) until 90% are examined.") +
     (DAY.final ? "" : ` Provisional: measured over exits followed for at least ${(r.horizonHours ?? 24) === 1 ? "an hour" : `${r.horizonHours ?? 24} hours`} (${pct(r.horizonCoverage ?? 0)} of exit dollars), trades seen to ${seenTo ?? "now"} UTC. The 24-hour figure comes when the window closes.`);
@@ -471,33 +472,54 @@ $("#thread").addEventListener("click", async () => {
 });
 
 // --- Share card (1200x675 PNG) ---
+// Every block is placed from measured text, so nothing overlaps whatever the numbers or pool count.
 $("#share").addEventListener("click", () => {
   const c = document.createElement("canvas");
   c.width = 1200; c.height = 675;
   const x = c.getContext("2d");
+  const W = 1080, L = 60;
   x.fillStyle = "#edf1ef"; x.fillRect(0, 0, 1200, 675);
   x.strokeStyle = "#17818a"; x.lineWidth = 10; x.lineCap = "round";
   x.beginPath(); x.moveTo(60, 120); x.bezierCurveTo(300, 120, 300, 220, 560, 220); x.stroke();
-  x.fillStyle = "#102a3a"; x.font = "700 34px Archivo, sans-serif"; x.fillText("Downstream", 60, 80);
-  x.font = "400 26px Archivo, sans-serif"; x.fillStyle = "#44606d"; x.fillText(`Where Solana's exit money went · ${dayLabel(DAY.day)}`, 260, 80);
-  x.fillStyle = "#17818a"; x.font = "700 200px Archivo, sans-serif"; x.fillText(pct(DAY.rates.retention), 56, 430);
-  x.fillStyle = "#102a3a"; x.font = "500 40px Literata, Georgia, serif";
-  wrap(x, showDollars()
+  x.fillStyle = "#102a3a"; x.font = "700 34px Archivo, sans-serif"; x.fillText("Downstream", L, 80);
+  const titleW = x.measureText("Downstream").width;
+  x.font = "400 26px Archivo, sans-serif"; x.fillStyle = "#44606d";
+  x.fillText(`Where Solana's exit money went, ${dayLabel(DAY.day)}${DAY.final ? "" : " (provisional)"}`, L + titleW + 24, 80);
+  x.fillStyle = "#17818a"; x.font = "700 190px Archivo, sans-serif"; x.fillText(pct(DAY.rates.retention), L - 4, 390);
+  const body = showDollars()
     ? `of the ${fmtUsd(DAY.coverage.exitUsdWeighted)} non-bot sellers on ${onPools()} took out of long-tail tokens was back in long-tail tokens ${horizon()}.`
-    : `of the money non-bot sellers on ${onPools()} took out of long-tail tokens was back in long-tail tokens ${horizon()}.`, 60, 500, 1080, 50);
+    : `of the money non-bot sellers on ${onPools()} took out of long-tail tokens was back in long-tail tokens ${horizon()}.`;
+  // Largest body size whose lines end above the footer.
+  let size = 40, rows;
+  for (; size >= 26; size -= 2) {
+    x.font = `500 ${size}px Literata, Georgia, serif`;
+    rows = lines(x, body, W);
+    if (440 + (rows.length - 1) * size * 1.25 <= 560) break;
+  }
+  x.fillStyle = "#102a3a";
+  rows.forEach((row, i) => x.fillText(row, L, 440 + i * size * 1.25));
+  const t = DAY.tape, cuts = (DAY.sensitivity?.botCutoffs ?? []).map((b) => b.retention), ci = DAY.rates.retentionCI;
   x.font = "400 22px Archivo, sans-serif"; x.fillStyle = "#44606d";
-  x.fillText(`Median reload ${mins(DAY.reload.medianMinutes)} · ${pct(DAY.rates.byClass.stock, 1)} into tokenized stocks · ${DAY.coverage.wallets} wallets followed${DAY.final ? "" : " · provisional"}`, 60, 620);
-  x.textAlign = "right"; x.fillText("Data: CoinGecko API", 1140, 620);
+  const foot1 = `Median reload ${mins(DAY.reload.medianMinutes)}, ${pct(DAY.rates.byClass.stock, 1)} into tokenized stocks, ${DAY.coverage.wallets.toLocaleString("en")} sellers followed`;
+  x.fillText(foot1, L, 610);
+  x.fillText(`Bots and market makers (${pct(t.exitUsd ? t.botExitUsd / t.exitUsd : 0)} of tape exit dollars) set aside${ci ? `; sampling ${pct(ci[0])}–${pct(ci[1])}` : ""}${cuts.length > 1 ? `, bot rule ${pct(Math.min(...cuts))}–${pct(Math.max(...cuts))}` : ""}`, L, 642, W);
+  // The credit goes right of the first footer line, or top right when that line is too long.
+  const credit = "Data: CoinGecko API";
+  x.textAlign = "right";
+  x.fillText(credit, L + W, x.measureText(foot1 + credit).width + 40 <= W ? 610 : 130);
   const a = document.createElement("a");
   a.download = `downstream-${DAY.day}.png`; a.href = c.toDataURL("image/png"); a.click();
 });
-function wrap(ctx, text, x, y, maxW, lh) {
+/** Words of `text` broken into lines no wider than maxW in the context's current font. */
+function lines(ctx, text, maxW) {
+  const out = [];
   let line = "";
   for (const word of text.split(" ")) {
-    if (ctx.measureText(line + word).width > maxW && line) { ctx.fillText(line.trim(), x, y); line = ""; y += lh; }
-    line += word + " ";
+    if (line && ctx.measureText(line + " " + word).width > maxW) { out.push(line); line = word; }
+    else line = line ? line + " " + word : word;
   }
-  ctx.fillText(line.trim(), x, y);
+  if (line) out.push(line);
+  return out;
 }
 
 let resizeT;

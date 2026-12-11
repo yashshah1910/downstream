@@ -87,7 +87,7 @@ CoinGecko onchain data drives the whole product. Every number on the dashboard c
 | `GET /onchain/networks/solana/pools` (sorted by 24h volume), `/trending_pools` | The monitored pool universe, refreshed every 30 minutes |
 | `GET /onchain/networks/solana/pools/{pool}/trades/range` | The gap-free pool tape: every trade of $25 or more, cursor-paged, plus backfill of past days |
 | `GET /onchain/networks/solana/wallets/{address}/trades` (Analyst) | The core dataset: each sampled seller's complete trade history in the follow-up window, and the "your flow" lookup |
-| `GET /onchain/networks/solana/tokens/multi/{addresses}` | Symbols, names and FDV for destination tokens (majors are tokens with FDV of $1B or more) |
+| `GET /onchain/networks/solana/tokens/multi/{addresses}` | Symbols, names and FDV for destination tokens (FDV is shown, never used to call a token a major: majors come only from CoinGecko's $1B+ market-cap list below) |
 | `GET /coins/markets?category=…` (category ids fixed in `src/rwa.ts`), `GET /coins/markets?order=market_cap_desc`, `GET /coins/list?include_platform=true` | Tokenized stocks and gold: Solana mints of coins in CoinGecko's xStocks, Ondo, PreStocks, Remora, bStocks and tokenized-stock categories; stablecoins; and the Solana mints of $1B+ coins (majors, bridged ZEC included) |
 | `GET /onchain/networks/solana/pools/{pool}/trades` | Keyless mode: the public GeckoTerminal tape |
 
