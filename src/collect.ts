@@ -193,13 +193,14 @@ export async function cycle(db: Db, budgetSec: number, log: (s: string) => void)
  * Backfill one past UTC day for the pools in the current universe (Pro key), one hour at a time so a
  * busy pool cannot exhaust the page cap and silently lose part of the day. An hour that still hits the
  * cap is recorded in tape_gaps (and reported in the snapshot); a later complete fetch clears it.
- * Hours before the pool existed, or already covered by live polling, are skipped.
+ * Hours before the pool existed, or already covered by live polling, are skipped. Pools named in `only`
+ * are fetched even if they have since left the universe (to repair a day's capped pools).
  * Note the cohort is today's pools, so tokens that died before today are missing: backfilled days are labelled.
  */
 export async function backfillDay(db: Db, day: string, log: (s: string) => void, only?: Set<string>): Promise<number> {
   const H = 3600, d0 = Math.floor(Date.parse(`${day}T00:00:00Z`) / 1000);
   const pools = (db.prepare(`SELECT address, dex, base_token, quote_token, first_seen, created_at FROM pools
-    WHERE last_seen >= ? AND (created_at IS NULL OR created_at < ?)`).all(now() - 2 * UNIVERSE_TTL, d0 + 86400) as any[])
+    WHERE last_seen >= ? AND (created_at IS NULL OR created_at < ?)`).all(only ? 0 : now() - 2 * UNIVERSE_TTL, d0 + 86400) as any[])
     .filter((p) => isInteresting(p.base_token, p.quote_token) && (!only || only.has(p.address)));
   const limiter = new RateLimiter(config.followRpm);
   const gap = db.prepare("INSERT OR REPLACE INTO tape_gaps (pool, from_ts, to_ts, rows, recorded_at) VALUES (?, ?, ?, ?, ?)");
