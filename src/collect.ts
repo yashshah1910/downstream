@@ -127,18 +127,52 @@ export async function fetchRange(db: Db, pool: { address: string; dex: string | 
 }
 
 /**
- * Pro mode: fetch every trade in the pool since the last poll. The tape is then complete for the pool
- * from first sight onward; if the page cap is hit, range_to does not advance and the next poll resumes.
+ * Fetch [start, end) one UTC hour at a time, so a busy pool cannot exhaust the page cap and silently lose
+ * part of the window. An hour that still hits the cap, or fails, is recorded in tape_gaps (rows = -1 for a
+ * failure) and reported in the snapshot; a later complete fetch clears it.
  */
-export async function pollPoolRange(db: Db, pool: { address: string; dex: string | null; range_to: number | null; first_seen: number },
-  limiter: RateLimiter, untilTs = now() - 90): Promise<number> {
-  const from = Math.max(pool.range_to ?? pool.first_seen - 15 * 60, untilTs - 2 * 86400);
-  if (untilTs - from < 60) return 0;
+export async function fetchHours(db: Db, pool: { address: string; dex: string | null }, limiter: RateLimiter,
+  start: number, end: number, log?: (s: string) => void): Promise<{ inserted: number; gaps: number }> {
+  const H = 3600;
+  const gap = db.prepare("INSERT OR REPLACE INTO tape_gaps (pool, from_ts, to_ts, rows, recorded_at) VALUES (?, ?, ?, ?, ?)");
+  const clear = db.prepare("DELETE FROM tape_gaps WHERE pool=? AND from_ts=?");
+  let inserted = 0, gaps = 0;
+  for (let h = start; h < end; h = Math.floor(h / H) * H + H) {
+    const until = Math.min(Math.floor(h / H) * H + H, end);
+    try {
+      const r = await fetchRange(db, pool, limiter, h, until, 200);
+      inserted += r.inserted;
+      if (r.complete) clear.run(pool.address, h);
+      else { gap.run(pool.address, h, until, r.rows, now()); gaps++; }
+    } catch (e) {
+      gap.run(pool.address, h, until, -1, now()); gaps++;
+      log?.(`tape ${pool.address.slice(0, 6)} ${new Date(h * 1000).toISOString().slice(0, 16)}: ${(e as Error).message.slice(0, 120)}`);
+    }
+  }
+  return { inserted, gaps };
+}
+
+/** How far before first sight a new pool's tape is fetched: back to its creation, at most this long. */
+export const NEW_POOL_BACKLOG = 6 * 3600;
+
+/**
+ * Pro mode: fetch every trade in the pool since the last poll. On the first poll of a pool created shortly
+ * before the universe listed it, the hours since its creation are fetched first, so a launch's opening
+ * trades are not lost to listing delay. If the page cap is hit, range_to does not advance and the next poll resumes.
+ */
+export async function pollPoolRange(db: Db, pool: { address: string; dex: string | null; range_to: number | null; first_seen: number; created_at?: number | null },
+  limiter: RateLimiter, untilTs = now() - 90, log?: (s: string) => void): Promise<number> {
+  const sight = pool.first_seen - 15 * 60;
+  let backlog = 0;
+  if (pool.range_to == null && pool.created_at && pool.created_at < sight && pool.created_at > sight - NEW_POOL_BACKLOG)
+    backlog = (await fetchHours(db, pool, limiter, pool.created_at, sight, log)).inserted;
+  const from = Math.max(pool.range_to ?? sight, untilTs - 2 * 86400);
+  if (untilTs - from < 60) return backlog;
   const r = await fetchRange(db, pool, limiter, from, untilTs);
   const ts = now();
   db.prepare(`UPDATE pools SET last_polled=?, polls=polls+1, due_at=?, range_to=?, saturated=saturated+? WHERE address=?`)
     .run(ts, ts + RANGE_EVERY, r.complete ? untilTs : from, r.complete ? 0 : 1, pool.address);
-  return r.inserted;
+  return backlog + r.inserted;
 }
 const isoMin = (ts: number) => new Date(ts * 1000).toISOString().slice(0, 16);
 
@@ -169,14 +203,14 @@ export async function cycle(db: Db, budgetSec: number, log: (s: string) => void)
   const cutoff = started - 2 * UNIVERSE_TTL; // drop pools that fell out of the listings
   const concurrency = 1; // keyless: bounded by gtLimiter; pro: bounded by tapeLimiter (budget, not speed)
   while (now() - started < budgetSec) {
-    const due = db.prepare(`SELECT address, dex, base_token, quote_token, range_to, first_seen FROM pools
+    const due = db.prepare(`SELECT address, dex, base_token, quote_token, range_to, first_seen, created_at FROM pools
       WHERE last_seen >= ? AND due_at <= ? ORDER BY due_at ASC, vol24_usd DESC LIMIT ?`).all(cutoff, now(), concurrency * 4) as any[];
     const batch = due.filter((p) => isInteresting(p.base_token, p.quote_token)).slice(0, concurrency);
     // pools that are not interesting get pushed far out so they stop surfacing
     for (const p of due) if (!isInteresting(p.base_token, p.quote_token))
       db.prepare("UPDATE pools SET due_at=? WHERE address=?").run(now() + 86400, p.address);
     if (!batch.length) break;
-    const results = await Promise.allSettled(batch.map((p) => (hasProKey() ? pollPoolRange(db, p, tapeLimiter) : pollPool(db, p)).catch((e) => {
+    const results = await Promise.allSettled(batch.map((p) => (hasProKey() ? pollPoolRange(db, p, tapeLimiter, undefined, log) : pollPool(db, p)).catch((e) => {
       db.prepare("UPDATE pools SET due_at=? WHERE address=?").run(now() + 300, p.address); // back off this pool
       throw e;
     })));
@@ -203,21 +237,12 @@ export async function backfillDay(db: Db, day: string, log: (s: string) => void,
     WHERE last_seen >= ? AND (created_at IS NULL OR created_at < ?)`).all(only ? 0 : now() - 2 * UNIVERSE_TTL, d0 + 86400) as any[])
     .filter((p) => isInteresting(p.base_token, p.quote_token) && (!only || only.has(p.address)));
   const limiter = new RateLimiter(config.followRpm);
-  const gap = db.prepare("INSERT OR REPLACE INTO tape_gaps (pool, from_ts, to_ts, rows, recorded_at) VALUES (?, ?, ?, ?, ?)");
-  const clear = db.prepare("DELETE FROM tape_gaps WHERE pool=? AND from_ts=?");
   let total = 0, gaps = 0, i = 0;
   for (const p of pools) {
     const start = Math.max(d0, Math.floor((p.created_at ?? d0) / H) * H);
     const end = Math.min(d0 + 86400, now() - 90, Math.ceil((p.first_seen - 15 * 60) / H) * H);
-    for (let h = start; h < end; h += H) {
-      const until = Math.min(h + H, end);
-      try {
-        const r = await fetchRange(db, p, limiter, h, until, 200);
-        total += r.inserted;
-        if (r.complete) clear.run(p.address, h);
-        else { gap.run(p.address, h, until, r.rows, now()); gaps++; }
-      } catch (e) { log(`backfill ${day} ${p.address.slice(0, 6)} ${new Date(h * 1000).toISOString().slice(11, 16)}: ${(e as Error).message.slice(0, 120)}`); }
-    }
+    const r = await fetchHours(db, p, limiter, start, end, (s) => log(`backfill ${day} ${s}`));
+    total += r.inserted; gaps += r.gaps;
     if (++i % 20 === 0) log(`backfill ${day}: ${i}/${pools.length} pools, ${total} trades, ${gaps} capped hours`);
   }
   db.prepare("INSERT INTO runs (kind, started, finished, calls, inserted, note) VALUES ('backfill', ?, ?, NULL, ?, ?)")
