@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 import type { Db } from "./db.ts";
 import { ROOT, hasProKey, config } from "./config.ts";
 import { computeDayIndex, type DayIndex, type WalletInput } from "./index.ts";
-import { botTradeCount, tapeBots, tapeSellers, tokenMetaMap } from "./follow.ts";
+import { botTradeCount, MIN_BOT_TRADE_USD, tapeBots, tapeSellers, tokenMetaMap } from "./follow.ts";
 import { isSampled, stratumOf, STRATA } from "./sample.ts";
 import { DAY, dayStart } from "./days.ts";
 import type { Swap } from "./attribution.ts";
@@ -30,6 +30,25 @@ export const BOT_PACES = [75, 150, 450];
 /** Day-D trades a wallet may show, with `observedSec` of day D seen, before it counts as automated. */
 export function botThreshold(perDay: number, observedSec: number): number {
   return perDay * Math.max(3600, Math.min(DAY, observedSec)) / DAY;
+}
+
+/** Bands of $25+ transactions on the day's pool tape, for the table showing where the bot line falls. */
+export const TAPE_BANDS: [number, number][] = [[1, 9], [10, 49], [50, 149], [150, 449], [450, 999], [1000, Infinity]];
+
+/** Long-tail tape sellers by how many $25+ transactions they made on the tape that day. */
+export function tapeBands(db: Db, day: string): { from: number; to: number | null; wallets: number; exitUsd: number }[] {
+  const d0 = dayStart(day);
+  const sellers = tapeSellers(db, day);
+  const counts = new Map<string, number>();
+  for (const r of db.prepare(`SELECT wallet, COUNT(DISTINCT tx) n FROM trades WHERE source='pool' AND ts >= ? AND ts < ? AND usd >= ? AND anomalous=0
+      GROUP BY wallet`).all(d0, d0 + DAY, MIN_BOT_TRADE_USD) as any[]) counts.set(r.wallet, r.n);
+  const out = TAPE_BANDS.map(([from, to]) => ({ from, to: Number.isFinite(to) ? to : null, wallets: 0, exitUsd: 0 }));
+  for (const [w, usd] of sellers) {
+    const n = counts.get(w) ?? 1;
+    const b = out[TAPE_BANDS.findIndex(([a, z]) => n >= a && n <= z)];
+    if (b) { b.wallets++; b.exitUsd += usd; }
+  }
+  return out;
 }
 
 export interface WalletInputs {
@@ -117,7 +136,8 @@ export interface DaySnapshot extends DayIndex {
   day: string;
   generatedAt: string;
   final: boolean;
-  tape: { sellers: number; exitUsd: number; bots: number; botExitUsd: number };
+  /** bands: long-tail tape sellers by $25+ transactions that day (the tape bot line is 150). */
+  tape: { sellers: number; exitUsd: number; bots: number; botExitUsd: number; bands: { from: number; to: number | null; wallets: number; exitUsd: number }[] };
   /** followRate: share of sampled, in-scope sellers that have been examined. The dollar headline waits for 90%. */
   sampling: { strata: { name: string; p: number; sampled: number; followed: number; bots: number }[]; followed: number; bots: number; sampled: number; followRate: number };
   sensitivity: {
@@ -191,7 +211,7 @@ export async function buildDay(db: Db, day: string, enrich = hasProKey(), verify
     day,
     generatedAt: new Date().toISOString(),
     final: fifo.coverage.windowComplete > 0.999,
-    tape: { sellers: tape.sellers, exitUsd: tape.exitUsd, bots: bots.wallets, botExitUsd: bots.exitUsd },
+    tape: { sellers: tape.sellers, exitUsd: tape.exitUsd, bots: bots.wallets, botExitUsd: bots.exitUsd, bands: tapeBands(db, day) },
     sampling: {
       strata: STRATA.map((s, i) => ({ name: s.name, p: s.p, sampled: response.sampled[i], followed: response.followed[i], bots: response.bots[i] })),
       followed: followedN, bots: botsN, sampled: sampledN, followRate: sampledN ? (followedN + botsN) / sampledN : 0,

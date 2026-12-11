@@ -119,7 +119,7 @@ function renderLede() {
     ? `On ${dayLabel(DAY.day)}, non-bot sellers on ${onPools()} took ${fmtUsd(c.exitUsdWeighted)} out of long-tail tokens. ${within[0].toUpperCase() + within.slice(1)}, ${pct(r.retention)} of it was back in long-tail tokens; ${pct(r.byClass.longtail)} in a different one.`
     : `On ${dayLabel(DAY.day)}, ${pct(r.retention)} of the money non-bot sellers on ${onPools()} took out of long-tail tokens was back in long-tail tokens ${within}; ${pct(r.byClass.longtail)} in a different one.`;
   const cuts = (DAY.sensitivity?.botCutoffs ?? []).map((b) => b.retention);
-  const ci = r.retentionCI ? ` (95% interval ${pct(r.retentionCI[0])}–${pct(r.retentionCI[1])} from sampling${cuts.length > 1 ? `; ${pct(Math.min(...cuts))}–${pct(Math.max(...cuts))} across bot rules` : ""})` : "";
+  const ci = r.retentionCI ? ` (95% interval ${pct(r.retentionCI[0])}–${pct(r.retentionCI[1])} from sampling${cuts.length > 1 ? `; ${pct(Math.min(...cuts))}–${pct(Math.max(...cuts))} across follow-up bot paces` : ""})` : "";
   const t = DAY.tape, smp = DAY.sampling;
   const examined = (smp?.followed ?? c.wallets) + (smp?.bots ?? 0);
   $("#lede-sub").textContent =
@@ -405,10 +405,21 @@ function renderMethod() {
     <tr><td>Retention with a 6-hour window</td><td>${pend("6h", s.window6h)}</td></tr>
     <tr><td>Retention with a 24-hour window${(DAY.rates.horizonHours ?? 24) === 24 ? " (headline)" : ` (${pct(DAY.rates.byLag.find((l) => l.within === "24h")?.coverage ?? 0)} of exit dollars followed that long so far)`}</td><td>${pend("24h", s.window24h)}</td></tr>
     <tr><td>Retention matching sales to buys newest-first (LIFO) instead of oldest-first</td><td>${s.lifoRetention != null ? pct(s.lifoRetention) + (DAY.final ? "" : ` (same exits, same ${DAY.rates.horizonHours ?? 24}-hour horizon)`) : "–"}</td></tr>
-    ${(s.botCutoffs ?? []).map((b) => `<tr><td>Retention counting wallets trading ${b.perDay}+ times a day as bots${b.headline ? " (headline)" : ""}</td><td>${pct(b.retention)} (${b.wallets} wallets)</td></tr>`).join("")}
+    ${(s.botCutoffs ?? []).map((b) => `<tr><td>Retention counting followed wallets trading ${b.perDay}+ times a day as bots${b.headline ? " (headline)" : " (the tape line stays at 150)"}</td><td>${pct(b.retention)} (${b.wallets} wallets)</td></tr>`).join("")}
     <tr><td>95% bootstrap interval over wallets, resampled within each sampling group</td><td>${DAY.rates.retentionCI ? `${pct(DAY.rates.retentionCI[0])}–${pct(DAY.rates.retentionCI[1])}` : "–"}</td></tr></table>
+    ${bandTable()}
     <p class="note">FIFO and pro-rata matching give the same totals by construction; they differ only in which sold token gets credit. Top flows under each:</p>
     <table class="kv">${s.prorataTopPairs.slice(0, 5).map((p) => `<tr><td>${esc(sym(p.src))} → ${esc(sym(p.dst))}</td><td>${fmtUsd(p.fifoUsd)} FIFO · ${fmtUsd(p.prorataUsd)} pro-rata</td></tr>`).join("")}</table>`;
+}
+
+/** Long-tail sellers on the tape by trade count: where the bot line falls, and why most tape dollars sit past it. */
+function bandTable() {
+  const b = DAY.tape?.bands;
+  if (!b?.length) return "";
+  const tot = b.reduce((a, x) => a + x.exitUsd, 0) || 1;
+  return `<h3>Where the bot line falls</h3>
+    <p>Long-tail sellers on the day's pool tape, by how many transactions of $25 or more they made there. Wallets at 150 or more are set aside as automated before sampling; the few at the top move most of the tape's dollars, which is why bots hold most exit dollars but are a small share of sellers.</p>
+    <table class="kv">${b.map((x) => `<tr><td>${x.to == null ? `${x.from}+` : `${x.from}–${x.to}`} trades${x.from >= 150 ? " (set aside as bots)" : ""}</td><td>${x.wallets.toLocaleString("en-US")} wallets · ${pct(x.exitUsd / tot)} of tape exit dollars</td></tr>`).join("")}</table>`;
 }
 
 // --- Your flow ---

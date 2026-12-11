@@ -16,7 +16,7 @@ function snapshot(final: boolean, followRate = 1): DaySnapshot {
   );
   return {
     ...idx, day: "2026-12-10", generatedAt: "", final, backfill: false, source: { pools: 100, liveFrom: 0, hourlyPools: new Array(24).fill(100), capped: [] }, inProgress: false, observedThrough: D0 + 20 * 3600,
-    tape: { sellers: 10, exitUsd: 5000, bots: 1, botExitUsd: 100 },
+    tape: { sellers: 10, exitUsd: 5000, bots: 1, botExitUsd: 100, bands: [] },
     sampling: { strata: [], followed: 3, bots: 0, sampled: Math.round(3 / followRate), followRate },
     sensitivity: { prorataTopPairs: [], window1h: 0, window6h: 0, window24h: 0, lifoRetention: 0.6, retentionRange: [0.6, 0.7], botCutoffs: [{ perDay: 150, wallets: 3, retention: 0.7, headline: true }] },
     tokens: { MEMEA: { symbol: "AAA", name: null, cls: "longtail", fdvUsd: null }, MEMEB: { symbol: "BBB", name: null, cls: "longtail", fdvUsd: null } },
