@@ -206,6 +206,12 @@ export interface DaySnapshot extends DayIndex {
   observedThrough: number | null;
 }
 
+/** Pools on a day's tape with a long-tail side (pools of majors, stocks or money alone are polled but hold no long-tail sellers). */
+function longtailPools(db: Db, d0: number, meta: (a: string) => TokenMeta | undefined): Set<string> {
+  const rows = db.prepare("SELECT DISTINCT pool, from_token a, to_token b FROM trades WHERE source='pool' AND ts >= ? AND ts < ?").all(d0, d0 + DAY) as any[];
+  return new Set(rows.filter((r) => classify(r.a, meta(r.a)) === "longtail" || classify(r.b, meta(r.b)) === "longtail").map((r) => r.pool));
+}
+
 export interface TapeCompleteness { hoursRead: number; hours: number; followedTrades: number; onTape: number; usdOnTape: number }
 
 /**
@@ -251,7 +257,7 @@ export async function buildDay(db: Db, day: string, enrich = hasProKey(), verify
   });
   // Frame check: only sellers who sold on one of the previous day's tape pools.
   const prevDay = addDays(day, -1), p0 = dayStart(prevDay);
-  const prevPools = new Set((db.prepare("SELECT DISTINCT pool FROM trades WHERE source='pool' AND ts >= ? AND ts < ?").all(p0, p0 + DAY) as any[]).map((r) => r.pool));
+  const prevPools = longtailPools(db, p0, meta);
   let samePools: DaySnapshot["sensitivity"]["samePools"] = null;
   if (prevPools.size) {
     const onPrev = new Set((db.prepare("SELECT DISTINCT wallet, pool FROM trades WHERE source='pool' AND kind='sell' AND ts >= ? AND ts < ?").all(d0, d0 + DAY) as any[])
@@ -287,9 +293,7 @@ export async function buildDay(db: Db, day: string, enrich = hasProKey(), verify
     verification = { ...v, rpc: config.rpcUrl.includes("api.mainnet-beta.solana.com") ? "public mainnet RPC" : "configured mainnet RPC" };
   }
   const firstTape = (db.prepare("SELECT MIN(first_seen) m FROM pools").get() as any).m ?? 0;
-  // Pools on the day's tape with a long-tail side (pools of majors, stocks or money alone are polled but hold no long-tail sellers).
-  const poolTokens = db.prepare("SELECT DISTINCT pool, from_token a, to_token b FROM trades WHERE source='pool' AND ts >= ? AND ts < ?").all(dayStart(day), dayStart(day) + DAY) as any[];
-  const tapePools = new Set(poolTokens.filter((r) => classify(r.a, meta(r.a)) === "longtail" || classify(r.b, meta(r.b)) === "longtail").map((r) => r.pool)).size;
+  const tapePools = longtailPools(db, dayStart(day), meta).size;
   const hourlyPools = new Array(24).fill(0);
   for (const r of db.prepare(`SELECT CAST((ts - ?) / 3600 AS INTEGER) h, COUNT(DISTINCT pool) n FROM trades
       WHERE source='pool' AND ts >= ? AND ts < ? GROUP BY h`).all(dayStart(day), dayStart(day), dayStart(day) + DAY) as any[]) hourlyPools[r.h] = r.n;
