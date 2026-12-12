@@ -135,7 +135,8 @@ export async function fetchHours(db: Db, pool: { address: string; dex: string | 
   start: number, end: number, log?: (s: string) => void): Promise<{ inserted: number; gaps: number }> {
   const H = 3600;
   const gap = db.prepare("INSERT OR REPLACE INTO tape_gaps (pool, from_ts, to_ts, rows, recorded_at) VALUES (?, ?, ?, ?, ?)");
-  const clear = db.prepare("DELETE FROM tape_gaps WHERE pool=? AND from_ts=?");
+  // A complete fetch clears every gap inside its window, including ones recorded from a mid-hour start.
+  const clear = db.prepare("DELETE FROM tape_gaps WHERE pool=? AND from_ts>=? AND to_ts<=?");
   const verified = db.prepare("INSERT OR IGNORE INTO tape_verified (pool, from_ts) VALUES (?, ?)");
   let inserted = 0, gaps = 0;
   for (let h = start; h < end; h = Math.floor(h / H) * H + H) {
@@ -143,7 +144,7 @@ export async function fetchHours(db: Db, pool: { address: string; dex: string | 
     try {
       const r = await fetchRange(db, pool, limiter, h, until, 200);
       inserted += r.inserted;
-      if (r.complete) { clear.run(pool.address, h); if (until - h >= H || until % H === 0) verified.run(pool.address, Math.floor(h / H) * H); }
+      if (r.complete) { clear.run(pool.address, h, until); if (until - h >= H || until % H === 0) verified.run(pool.address, Math.floor(h / H) * H); }
       else { gap.run(pool.address, h, until, r.rows, now()); gaps++; }
     } catch (e) {
       gap.run(pool.address, h, until, -1, now()); gaps++;

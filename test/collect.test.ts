@@ -39,6 +39,17 @@ test("fetchHours records capped and failed hours in tape_gaps and clears them on
   assert.equal((db.prepare("SELECT COUNT(*) n FROM trades WHERE pool='P'").get() as any).n, 18);
 });
 
+test("a whole-hour repair clears a gap recorded from a mid-hour start", async () => {
+  const db = openDb(":memory:");
+  const lim = new RateLimiter(600_000);
+  stub([], [T0 + 25 * 60]); // a backlog fetch that began 25 minutes into the hour failed
+  await fetchHours(db, { address: "P", dex: null }, lim, T0 + 25 * 60, T0 + H);
+  assert.equal((db.prepare("SELECT COUNT(*) n FROM tape_gaps").get() as any).n, 1);
+  stub();
+  await fetchHours(db, { address: "P", dex: null }, lim, T0, T0 + H);
+  assert.equal((db.prepare("SELECT COUNT(*) n FROM tape_gaps").get() as any).n, 0);
+});
+
 test("a new pool's first poll fetches the hours since its creation, not just since first sight", async () => {
   const db = openDb(":memory:");
   const calls = stub();
