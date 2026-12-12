@@ -409,6 +409,7 @@ function renderMethod() {
   const v = DAY.verification;
   const ver = v && v.checked ? `<h3>Checked against Solana</h3>
     <p>${v.ok} of ${v.checked} sell and buy trade pairs, sampled in proportion to their dollars (so the share confirmed is a dollar-weighted rate), were confirmed with <code>getTransaction</code> on a ${esc(v.rpc)}: the trader signed both transactions, the sold token left and the bought token arrived, in the amounts CoinGecko reported (within 2%). This confirms the trades; that the sale's proceeds paid for the buy is the method's assumption.</p>
+    ${fundingNote(v)}
     ${v.failures.length ? `<table class="kv">${v.failures.map((f) => `<tr><td>${txLink(f.sellTx, "sell")} · ${txLink(f.buyTx, "buy")}</td><td>${esc(f.detail)}</td></tr>`).join("")}</table>` : ""}` : "";
   const s = DAY.sensitivity;
   const pend = (w, v) => ((DAY.rates.byLag.find((l) => l.within === w)?.coverage ?? 1) > 0 ? pct(v) : "pending");
@@ -422,6 +423,14 @@ function renderMethod() {
     ${bandTable()}
     <p class="note">FIFO and pro-rata matching give the same totals by construction; they differ only in which sold token gets credit. Top flows under each:</p>
     <table class="kv">${s.prorataTopPairs.slice(0, 5).map((p) => `<tr><td>${esc(sym(p.src))} → ${esc(sym(p.dst))}</td><td>${fmtUsd(p.fifoUsd)} FIFO · ${fmtUsd(p.prorataUsd)} pro-rata</td></tr>`).join("")}</table>`;
+}
+
+/** How often the buy could not have been paid without the sale: a direct test of the method's main assumption. */
+function fundingNote(v) {
+  const f = v.funding;
+  const n = f ? f.needed + f.had : 0;
+  if (!n) return "";
+  return `<p>A test of that assumption: in ${f.needed} of the ${n} confirmed pairs paid in SOL or a stablecoin, the buy spent more of it than the wallet held just before the sale, so money that arrived with or after the sale paid for at least part of the buy. In the other ${f.had} the wallet could have paid from money it already held${f.unknown ? `; ${f.unknown} more were one transaction or paid in another asset` : ""}.</p>`;
 }
 
 /** Long-tail sellers on the tape by trade count: where the bot line falls, and why most tape dollars sit past it. */

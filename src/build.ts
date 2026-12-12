@@ -185,7 +185,9 @@ export interface DaySnapshot extends DayIndex {
     botCutoffs: { perDay: number; wallets: number; retention: number; headline: boolean }[];
   };
   tokens: Record<string, { symbol: string | null; name: string | null; cls: string; fdvUsd: number | null }>;
-  verification: { checked: number; ok: number; failures: { sellTx: string; buyTx: string; detail: string }[]; rpc: string } | null;
+  verification: { checked: number; ok: number; failures: { sellTx: string; buyTx: string; detail: string }[]; rpc: string;
+    /** Confirmed pairs whose buy spent more money than the wallet held before the sale ("needed"), or not ("had"). */
+    funding?: { needed: number; had: number; unknown: number } } | null;
   backfill: boolean;
   /** pools: distinct pools on the day's tape; hourlyPools: per UTC hour; capped: pool-hours a backfill could not finish. */
   source: { pools: number; liveFrom: number; hourlyPools: number[]; capped: { pool: string; from: number; rows: number }[];

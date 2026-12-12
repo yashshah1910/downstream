@@ -6,7 +6,7 @@
 import type { Db } from "./db.ts";
 import { config } from "./config.ts";
 import { RateLimiter, sleep } from "./http.ts";
-import { SOL } from "./tokens.ts";
+import { QUOTE, SOL } from "./tokens.ts";
 
 const rpcLimiter = new RateLimiter(Number(process.env.RPC_RPM || 120));
 
@@ -64,14 +64,48 @@ export function ownersMoving(tx: any, mint: string, amount: number | null | unde
   return [...owners].filter((o) => { const d = balanceDelta(tx, [o], mint); return Math.sign(d) === direction && amountMatches(d, amount); });
 }
 
+/** Balance of `mint` (native SOL counts for wSOL) held by `owners` just before the transaction ran. */
+export function balanceBefore(tx: any, owners: string[], mint: string): number {
+  const own = new Set(owners);
+  let b = (tx?.meta?.preTokenBalances ?? []).filter((x: TokenBal) => x.owner && own.has(x.owner) && x.mint === mint)
+    .reduce((a: number, x: TokenBal) => a + Number(x.uiTokenAmount.uiAmount ?? 0), 0);
+  if (mint === SOL) {
+    const keys: any[] = tx?.transaction?.message?.accountKeys ?? [];
+    keys.forEach((k, i) => { if (own.has(k.pubkey ?? k)) b += (tx.meta.preBalances[i] ?? 0) / 1e9; });
+  }
+  return b;
+}
+
+/** Rent for a new token account, paid in SOL alongside many first buys. */
+const SOL_ACCOUNT_RENT = 0.00204;
+
+/**
+ * Could the wallet have paid for the buy without the sale? The money the buy spent (a stablecoin if one fell,
+ * otherwise SOL, in its own units) is compared with what the wallet held of that token just before the sale.
+ * "needed": the buy spent more than the wallet held before the sale, so money that arrived after it, normally the
+ * sale's proceeds, paid for at least part of it. "had": the wallet already held enough. Null when the buy spent no
+ * money token (paid in another asset) or both legs are one transaction.
+ */
+export function fundingOf(sell: any, buy: any, sameTx: boolean): "needed" | "had" | null {
+  if (sameTx) return null;
+  const who = signers(buy);
+  // A stablecoin that fell paid for the buy; otherwise SOL, net of the network fee and a new token account's rent.
+  const stable = Object.keys(QUOTE).filter((m) => m !== SOL).map((m) => ({ m, d: -balanceDelta(buy, who, m) })).sort((a, b) => b.d - a.d)[0];
+  let mint: string, spent: number;
+  if (stable && stable.d > 0) ({ m: mint, d: spent } = stable);
+  else { mint = SOL; spent = -balanceDelta(buy, who, SOL) - (buy.meta?.fee ?? 0) / 1e9 - SOL_ACCOUNT_RENT; }
+  if (!(spent > 0)) return null;
+  return spent > balanceBefore(sell, signers(sell), mint) ? "needed" : "had";
+}
+
 export function signedBy(tx: any, wallet: string): boolean {
   return signers(tx).includes(wallet);
 }
 
-export interface EdgeCheck { ok: boolean; detail: string; }
+export interface EdgeCheck { ok: boolean; detail: string; funding?: "needed" | "had" | null; }
 
 /** Bumped when the checks change, so cached results from older checks are redone. */
-export const CHECK_VERSION = 4;
+export const CHECK_VERSION = 5;
 export const AMOUNT_TOLERANCE = 0.02;
 
 /** Whether an onchain balance change matches a reported trade amount. Unknown (null) without a reported amount. */
@@ -101,18 +135,19 @@ export async function verifyEdge(e: { wallet: string; src: string; dst: string; 
   if (amountMatches(sold, e.soldAmt) === false) return { ok: false, detail: `sold ${fmtAmt(-sold)} onchain, reported ${fmtAmt(e.soldAmt!)}` };
   if (amountMatches(bought, e.boughtAmt) === false) return { ok: false, detail: `bought ${fmtAmt(bought)} onchain, reported ${fmtAmt(e.boughtAmt!)}` };
   const amounts = e.soldAmt && e.boughtAmt ? ", amounts match" : "";
-  return { ok: true, detail: `signer, sale and purchase confirmed${amounts}` };
+  return { ok: true, detail: `signer, sale and purchase confirmed${amounts}`, funding: fundingOf(sell, buy, e.buyTx === e.sellTx) };
 }
 
 export async function verifyEvidence(db: Db, evidence: { wallet: string; src: string; dst: string; sellTx: string; buyTx: string }[], n = 50,
-  log: (s: string) => void = () => {}): Promise<{ checked: number; ok: number; failures: { sellTx: string; buyTx: string; detail: string }[] }> {
-  const get = db.prepare("SELECT ok, detail FROM verifications WHERE sell_tx=? AND buy_tx=? AND version=?");
-  const put = db.prepare("INSERT OR REPLACE INTO verifications (sell_tx, buy_tx, wallet, ok, detail, checked_at, version) VALUES (?, ?, ?, ?, ?, ?, ?)");
+  log: (s: string) => void = () => {}): Promise<{ checked: number; ok: number; failures: { sellTx: string; buyTx: string; detail: string }[]; funding: { needed: number; had: number; unknown: number } }> {
+  const get = db.prepare("SELECT ok, detail, funding FROM verifications WHERE sell_tx=? AND buy_tx=? AND version=?");
+  const put = db.prepare("INSERT OR REPLACE INTO verifications (sell_tx, buy_tx, wallet, ok, detail, checked_at, version, funding) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
   // Net units of a token the wallet gave up in a transaction, as CoinGecko reported its trades.
   const net = db.prepare(`SELECT COALESCE(SUM(CASE WHEN from_token=? THEN from_amt ELSE 0 END), 0)
       - COALESCE(SUM(CASE WHEN to_token=? THEN to_amt ELSE 0 END), 0) n FROM trades WHERE tx=? AND wallet=? AND anomalous=0`);
   const netOut = (tx: string, wallet: string, token: string) => Number((net.get(token, token, tx, wallet) as any)?.n ?? 0);
   let checked = 0, ok = 0;
+  const funding = { needed: 0, had: 0, unknown: 0 };
   const failures: { sellTx: string; buyTx: string; detail: string }[] = [];
   for (const e of evidence.slice(0, n)) {
     let r = get.get(e.sellTx, e.buyTx, CHECK_VERSION) as any;
@@ -120,15 +155,16 @@ export async function verifyEvidence(db: Db, evidence: { wallet: string; src: st
       try {
         const sold = netOut(e.sellTx, e.wallet, e.src), bought = -netOut(e.buyTx, e.wallet, e.dst);
         const c = await verifyEdge({ ...e, soldAmt: sold > 0 ? sold : null, boughtAmt: bought > 0 ? bought : null });
-        put.run(e.sellTx, e.buyTx, e.wallet, c.ok ? 1 : 0, c.detail, Math.floor(Date.now() / 1000), CHECK_VERSION);
-        r = { ok: c.ok ? 1 : 0, detail: c.detail };
+        put.run(e.sellTx, e.buyTx, e.wallet, c.ok ? 1 : 0, c.detail, Math.floor(Date.now() / 1000), CHECK_VERSION, c.funding ?? null);
+        r = { ok: c.ok ? 1 : 0, detail: c.detail, funding: c.funding ?? null };
       } catch (err) {
         log(`verify ${e.sellTx.slice(0, 8)}: ${(err as Error).message.slice(0, 100)}`);
         continue; // RPC trouble is not a verification failure
       }
     }
     checked++;
-    if (r.ok) ok++; else failures.push({ sellTx: e.sellTx, buyTx: e.buyTx, detail: r.detail });
+    if (r.ok) { ok++; if (r.funding === "needed") funding.needed++; else if (r.funding === "had") funding.had++; else funding.unknown++; }
+    else failures.push({ sellTx: e.sellTx, buyTx: e.buyTx, detail: r.detail });
   }
-  return { checked, ok, failures };
+  return { checked, ok, failures, funding };
 }

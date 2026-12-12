@@ -116,7 +116,8 @@ export function openDb(path = config.dbPath): Db {
     );
   `);
   // Columns added after the first release of the schema; ALTER fails harmlessly once they exist.
-  for (const sql of ["ALTER TABLE verifications ADD COLUMN version INTEGER NOT NULL DEFAULT 1"]) {
+  for (const sql of ["ALTER TABLE verifications ADD COLUMN version INTEGER NOT NULL DEFAULT 1",
+    "ALTER TABLE verifications ADD COLUMN funding TEXT"]) {
     try { db.exec(sql); } catch { /* already present */ }
   }
   return db;
