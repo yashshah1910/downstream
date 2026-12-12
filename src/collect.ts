@@ -136,13 +136,14 @@ export async function fetchHours(db: Db, pool: { address: string; dex: string | 
   const H = 3600;
   const gap = db.prepare("INSERT OR REPLACE INTO tape_gaps (pool, from_ts, to_ts, rows, recorded_at) VALUES (?, ?, ?, ?, ?)");
   const clear = db.prepare("DELETE FROM tape_gaps WHERE pool=? AND from_ts=?");
+  const verified = db.prepare("INSERT OR IGNORE INTO tape_verified (pool, from_ts) VALUES (?, ?)");
   let inserted = 0, gaps = 0;
   for (let h = start; h < end; h = Math.floor(h / H) * H + H) {
     const until = Math.min(Math.floor(h / H) * H + H, end);
     try {
       const r = await fetchRange(db, pool, limiter, h, until, 200);
       inserted += r.inserted;
-      if (r.complete) clear.run(pool.address, h);
+      if (r.complete) { clear.run(pool.address, h); if (until - h >= H || until % H === 0) verified.run(pool.address, Math.floor(h / H) * H); }
       else { gap.run(pool.address, h, until, r.rows, now()); gaps++; }
     } catch (e) {
       gap.run(pool.address, h, until, -1, now()); gaps++;
@@ -228,7 +229,7 @@ export async function cycle(db: Db, budgetSec: number, log: (s: string) => void)
  * busy pool cannot exhaust the page cap and silently lose part of the day. An hour that still hits the
  * cap is recorded in tape_gaps (and reported in the snapshot); a later complete fetch clears it.
  * Hours before the pool existed, or already covered by live polling, are skipped. Pools named in `only`
- * are fetched even if they have since left the universe (to repair a day's capped pools).
+ * are fetched for the whole day even if they have since left the universe (to repair a day's capped pools or holes).
  * Note the cohort is today's pools, so tokens that died before today are missing: backfilled days are labelled.
  */
 export async function backfillDay(db: Db, day: string, log: (s: string) => void, only?: Set<string>): Promise<number> {
@@ -240,7 +241,8 @@ export async function backfillDay(db: Db, day: string, log: (s: string) => void,
   let total = 0, gaps = 0, i = 0;
   for (const p of pools) {
     const start = Math.max(d0, Math.floor((p.created_at ?? d0) / H) * H);
-    const end = Math.min(d0 + 86400, now() - 90, Math.ceil((p.first_seen - 15 * 60) / H) * H);
+    // A named pool is being repaired: fetch its whole day, live-polled hours included (duplicates are ignored).
+    const end = Math.min(d0 + 86400, now() - 90, only ? Infinity : Math.ceil((p.first_seen - 15 * 60) / H) * H);
     const r = await fetchHours(db, p, limiter, start, end, (s) => log(`backfill ${day} ${s}`));
     total += r.inserted; gaps += r.gaps;
     if (++i % 20 === 0) log(`backfill ${day}: ${i}/${pools.length} pools, ${total} trades, ${gaps} capped hours`);

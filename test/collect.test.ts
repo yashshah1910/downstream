@@ -53,3 +53,19 @@ test("a new pool's first poll fetches the hours since its creation, not just sin
   await pollPoolRange(db2, { address: "O", dex: null, range_to: null, first_seen: seen, created_at: T0 - 3 * 86400 }, new RateLimiter(600_000), T0 + 3 * H);
   assert.ok((db2.prepare("SELECT MIN(ts) m FROM trades WHERE pool='O'").get() as any).m >= seen - 15 * 60);
 });
+
+test("tapeHoles flags a busy pool's late start and long pause, not a quiet pool's, and not a lull a full fetch confirmed", async () => {
+  const { tapeHoles } = await import("../src/build.ts");
+  const db = openDb(":memory:");
+  const ins = db.prepare("INSERT INTO trades (id, source, pool, ts, tx, wallet, kind, from_token, to_token, usd) VALUES (?, 'pool', ?, ?, ?, 'w', 'sell', 'M', 'S', 50)");
+  const add = (pool: string, from: number, to: number, every: number) => { for (let t = from; t < to; t += every) ins.run(`${pool}${t}`, pool, t, `${pool}${t}`); };
+  db.prepare("INSERT INTO pools (address, created_at) VALUES ('BUSY', ?), ('QUIET', ?), ('LATE', ?)").run(T0 - 86400, T0 - 86400, T0 + H);
+  add("BUSY", T0, T0 + 5 * H, 10); add("BUSY", T0 + 6 * H, T0 + 24 * H, 10); // an hour's pause at 05:00
+  add("QUIET", T0, T0 + 5 * H, 600); add("QUIET", T0 + 8 * H, T0 + 24 * H, 600); // 10 trades an hour: pauses are normal
+  add("LATE", T0 + 2 * H, T0 + 24 * H, 10); // launched 01:00, tape from 02:00
+  const day = new Date(T0 * 1000).toISOString().slice(0, 10);
+  const holes = tapeHoles(db, day).map((h) => `${h.pool} ${h.kind} ${Math.round((h.from - T0) / H)}`);
+  assert.deepEqual(holes.sort(), ["BUSY gap 5", "LATE late 1"]);
+  db.prepare("INSERT INTO tape_verified (pool, from_ts) VALUES ('BUSY', ?), ('BUSY', ?)").run(T0 + 4 * H, T0 + 5 * H);
+  assert.deepEqual(tapeHoles(db, day).map((h) => h.pool), ["LATE"]);
+});

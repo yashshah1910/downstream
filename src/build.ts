@@ -51,6 +51,41 @@ export function tapeBands(db: Db, day: string): { from: number; to: number | nul
   return out;
 }
 
+/** A busy pool's tape is suspect if it starts this long after the pool could trade, or pauses this long. */
+export const HOLE_LATE_SEC = 30 * 60, HOLE_GAP_SEC = 45 * 60;
+/** Only pools averaging this many $25+ trades an hour are checked: a quiet pool can pause for an hour. */
+export const HOLE_MIN_RATE = 200;
+
+/**
+ * Busy pools whose tape for the day has a hole: it starts late (the pool was listed after it launched, or
+ * an older fetch was cut short) or pauses for 45+ minutes. Reported in the snapshot and repaired with
+ * `backfill DAY --holes`. A tape that simply ends (a drained pool) is not a hole.
+ */
+export function tapeHoles(db: Db, day: string): { pool: string; from: number; to: number; kind: "late" | "gap" }[] {
+  const d0 = dayStart(day), d1 = d0 + DAY, H = 3600;
+  const out: { pool: string; from: number; to: number; kind: "late" | "gap" }[] = [];
+  const busy = new Map<string, number>(); // pool -> the time its day's tape should start
+  for (const r of db.prepare(`SELECT t.pool, COUNT(*) n, MIN(t.ts) a, MAX(t.ts) b, p.created_at c FROM trades t LEFT JOIN pools p ON p.address = t.pool
+      WHERE t.source='pool' AND t.ts >= ? AND t.ts < ? GROUP BY t.pool`).all(d0, d1) as any[]) {
+    const start = Math.max(d0, r.c ?? d0);
+    if (r.n / Math.max(1, (r.b - start) / H) < HOLE_MIN_RATE) continue;
+    busy.set(r.pool, start);
+    if (r.a - start >= HOLE_LATE_SEC) out.push({ pool: r.pool, from: start, to: r.a, kind: "late" });
+  }
+  // One pass over the day's tape: every pause of 45+ minutes in a busy pool.
+  for (const g of db.prepare(`SELECT pool, prev, ts FROM (SELECT pool, ts, LAG(ts) OVER (PARTITION BY pool ORDER BY ts) prev
+      FROM trades WHERE source='pool' AND ts >= ? AND ts < ?) WHERE ts - prev >= ?`).all(d0, d1, HOLE_GAP_SEC) as any[])
+    if (busy.has(g.pool)) out.push({ pool: g.pool, from: g.prev, to: g.ts, kind: "gap" });
+  // A hole whose every hour a full fetch has read to the end is a real lull, not missing data.
+  const ok = new Set((db.prepare("SELECT pool, from_ts FROM tape_verified WHERE from_ts >= ? AND from_ts < ?").all(d0 - H, d1) as any[])
+    .map((r) => `${r.pool}|${r.from_ts}`));
+  const verified = (h: { pool: string; from: number; to: number }) => {
+    for (let t = Math.floor(h.from / H) * H; t < h.to; t += H) if (!ok.has(`${h.pool}|${t}`)) return false;
+    return true;
+  };
+  return out.filter((h) => !verified(h)).sort((x, y) => x.from - y.from);
+}
+
 export interface WalletInputs {
   inputs: WalletInput[];
   /** Automated wallets: on the tape, plus sampled ones found in the follow-up. exitUsd is an estimate for all tape sellers. */
@@ -153,7 +188,9 @@ export interface DaySnapshot extends DayIndex {
   verification: { checked: number; ok: number; failures: { sellTx: string; buyTx: string; detail: string }[]; rpc: string } | null;
   backfill: boolean;
   /** pools: distinct pools on the day's tape; hourlyPools: per UTC hour; capped: pool-hours a backfill could not finish. */
-  source: { pools: number; liveFrom: number; hourlyPools: number[]; capped: { pool: string; from: number; rows: number }[] };
+  source: { pools: number; liveFrom: number; hourlyPools: number[]; capped: { pool: string; from: number; rows: number }[];
+    /** Busy pools whose tape starts late or pauses 45+ minutes (see tapeHoles). */
+    holes?: { pool: string; from: number; to: number; kind: "late" | "gap" }[] };
   inProgress: boolean;
   /** Median time (unix s) up to which followed wallets' trades are known; on a provisional day, numbers hold "so far". */
   observedThrough: number | null;
@@ -227,7 +264,7 @@ export async function buildDay(db: Db, day: string, enrich = hasProKey(), verify
     verification,
     backfill: firstTape > dayStart(day) + 3600,
     /** Where the tape came from: live polling began at liveFrom; anything earlier was backfilled. */
-    source: { pools: tapePools, liveFrom: firstTape, hourlyPools, capped },
+    source: { pools: tapePools, liveFrom: firstTape, hourlyPools, capped, holes: tapeHoles(db, day) },
     /** Built before the day ended: the tape itself is still growing. */
     inProgress: Date.now() / 1000 < dayStart(day) + DAY,
     observedThrough: inputs.length ? [...inputs.map((w) => w.observedUntil)].sort((a, b) => a - b)[Math.floor(inputs.length / 2)] : null,

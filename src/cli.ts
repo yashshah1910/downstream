@@ -7,7 +7,7 @@ import { sleep } from "./http.ts";
 import { runFollow } from "./follow.ts";
 import { refreshTokenizedAssets } from "./rwa.ts";
 import { addDays, dayOf } from "./days.ts";
-import { buildDay, writeSnapshot, fearGreed, OUT } from "./build.ts";
+import { buildDay, writeSnapshot, fearGreed, OUT, tapeHoles } from "./build.ts";
 import { writeNote } from "./report.ts";
 import { mkdirSync, writeFileSync, readFileSync, copyFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -77,11 +77,16 @@ async function main() {
       break;
     }
     case "backfill": {
-      // npm run backfill -- 2026-12-08 2026-12-09 [--pools addr,addr]
+      // npm run backfill -- 2026-12-08 2026-12-09 [--pools addr,addr | --holes]
+      // --holes re-fetches, for the whole day, every busy pool whose tape starts late or pauses (tapeHoles).
       const args = process.argv.slice(3);
       const pi = args.indexOf("--pools");
-      const only = pi >= 0 ? new Set(args[pi + 1].split(",")) : undefined;
-      for (const day of args.filter((a) => /^\d{4}-\d{2}-\d{2}$/.test(a))) log(`backfill ${day}: ${await backfillDay(db, day, log, only)} trades`);
+      for (const day of args.filter((a) => /^\d{4}-\d{2}-\d{2}$/.test(a))) {
+        const only = pi >= 0 ? new Set(args[pi + 1].split(","))
+          : args.includes("--holes") ? new Set(tapeHoles(db, day).map((h) => h.pool)) : undefined;
+        if (only && !only.size) { log(`backfill ${day}: no holes`); continue; }
+        log(`backfill ${day}: ${await backfillDay(db, day, log, only)} trades`);
+      }
       break;
     }
     case "build": {
