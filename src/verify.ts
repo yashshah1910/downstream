@@ -76,26 +76,29 @@ export function balanceBefore(tx: any, owners: string[], mint: string): number {
   return b;
 }
 
-/** Rent for a new token account, paid in SOL alongside many first buys. */
+/** Rent for a new token account, paid in SOL when a buy opens one. */
 const SOL_ACCOUNT_RENT = 0.00204;
 
 /**
- * Could the wallet have paid for the buy without the sale? The money the buy spent (a stablecoin if one fell,
- * otherwise SOL, in its own units) is compared with what the wallet held of that token just before the sale.
- * "needed": the buy spent more than the wallet held before the sale, so money that arrived after it, normally the
- * sale's proceeds, paid for at least part of it. "had": the wallet already held enough. Null when the buy spent no
- * money token (paid in another asset) or both legs are one transaction.
+ * The counterfactual: without this sale, could the wallet have paid for the buy? `pay` is the money token the buy
+ * spent, as CoinGecko reported the buy trade (SOL or a stablecoin; anything else is not tested). Without the sale
+ * the wallet would have held, just before the buy, its actual balance then less what the sale brought in. If the
+ * buy spent more than that, the sale's money paid for at least part of it ("needed"); otherwise the wallet could
+ * have paid from money it held anyway ("had"). Balances are the trader's own key only, so a co-signing relayer's
+ * SOL does not count; the network fee, and rent only when the buy opened a token account, are not purchase spend.
  */
-export function fundingOf(sell: any, buy: any, sameTx: boolean): "needed" | "had" | null {
-  if (sameTx) return null;
-  const who = signers(buy);
-  // A stablecoin that fell paid for the buy; otherwise SOL, net of the network fee and a new token account's rent.
-  const stable = Object.keys(QUOTE).filter((m) => m !== SOL).map((m) => ({ m, d: -balanceDelta(buy, who, m) })).sort((a, b) => b.d - a.d)[0];
-  let mint: string, spent: number;
-  if (stable && stable.d > 0) ({ m: mint, d: spent } = stable);
-  else { mint = SOL; spent = -balanceDelta(buy, who, SOL) - (buy.meta?.fee ?? 0) / 1e9 - SOL_ACCOUNT_RENT; }
+export function fundingOf(sell: any, buy: any, e: { wallet: string; dst: string; pay: string | null; sameTx: boolean }): "needed" | "had" | null {
+  if (e.sameTx || !e.pay || !(e.pay in QUOTE)) return null;
+  const me = [e.wallet];
+  let spent = -balanceDelta(buy, me, e.pay);
+  if (e.pay === SOL) {
+    spent -= (buy.meta?.fee ?? 0) / 1e9;
+    const hadAccount = (buy.meta?.preTokenBalances ?? []).some((b: TokenBal) => b.owner === e.wallet && b.mint === e.dst);
+    if (!hadAccount) spent -= SOL_ACCOUNT_RENT;
+  }
   if (!(spent > 0)) return null;
-  return spent > balanceBefore(sell, signers(sell), mint) ? "needed" : "had";
+  const proceeds = Math.max(0, balanceDelta(sell, me, e.pay));
+  return spent > balanceBefore(buy, me, e.pay) - proceeds ? "needed" : "had";
 }
 
 export function signedBy(tx: any, wallet: string): boolean {
@@ -105,7 +108,7 @@ export function signedBy(tx: any, wallet: string): boolean {
 export interface EdgeCheck { ok: boolean; detail: string; funding?: "needed" | "had" | null; }
 
 /** Bumped when the checks change, so cached results from older checks are redone. */
-export const CHECK_VERSION = 5;
+export const CHECK_VERSION = 6;
 export const AMOUNT_TOLERANCE = 0.02;
 
 /** Whether an onchain balance change matches a reported trade amount. Unknown (null) without a reported amount. */
@@ -116,7 +119,7 @@ export function amountMatches(onchain: number, reported: number | null | undefin
 
 const fmtAmt = (v: number) => (Math.abs(v) >= 1000 ? v.toFixed(0) : v.toPrecision(4));
 
-export async function verifyEdge(e: { wallet: string; src: string; dst: string; sellTx: string; buyTx: string; soldAmt?: number | null; boughtAmt?: number | null }): Promise<EdgeCheck> {
+export async function verifyEdge(e: { wallet: string; src: string; dst: string; sellTx: string; buyTx: string; soldAmt?: number | null; boughtAmt?: number | null; pay?: string | null }): Promise<EdgeCheck> {
   const sell = await getTx(e.sellTx);
   const buy = e.buyTx === e.sellTx ? sell : await getTx(e.buyTx);
   if (!sell || !buy) return { ok: false, detail: "transaction not found" };
@@ -135,7 +138,7 @@ export async function verifyEdge(e: { wallet: string; src: string; dst: string; 
   if (amountMatches(sold, e.soldAmt) === false) return { ok: false, detail: `sold ${fmtAmt(-sold)} onchain, reported ${fmtAmt(e.soldAmt!)}` };
   if (amountMatches(bought, e.boughtAmt) === false) return { ok: false, detail: `bought ${fmtAmt(bought)} onchain, reported ${fmtAmt(e.boughtAmt!)}` };
   const amounts = e.soldAmt && e.boughtAmt ? ", amounts match" : "";
-  return { ok: true, detail: `signer, sale and purchase confirmed${amounts}`, funding: fundingOf(sell, buy, e.buyTx === e.sellTx) };
+  return { ok: true, detail: `signer, sale and purchase confirmed${amounts}`, funding: fundingOf(sell, buy, { wallet: e.wallet, dst: e.dst, pay: e.pay ?? null, sameTx: e.buyTx === e.sellTx }) };
 }
 
 export async function verifyEvidence(db: Db, evidence: { wallet: string; src: string; dst: string; sellTx: string; buyTx: string }[], n = 50,
@@ -146,6 +149,8 @@ export async function verifyEvidence(db: Db, evidence: { wallet: string; src: st
   const net = db.prepare(`SELECT COALESCE(SUM(CASE WHEN from_token=? THEN from_amt ELSE 0 END), 0)
       - COALESCE(SUM(CASE WHEN to_token=? THEN to_amt ELSE 0 END), 0) n FROM trades WHERE tx=? AND wallet=? AND anomalous=0`);
   const netOut = (tx: string, wallet: string, token: string) => Number((net.get(token, token, tx, wallet) as any)?.n ?? 0);
+  // The money token the buy spent, as reported: the from-token of the wallet's largest trade into the bought token.
+  const payOf = db.prepare("SELECT from_token FROM trades WHERE tx=? AND wallet=? AND to_token=? AND anomalous=0 ORDER BY usd DESC LIMIT 1");
   let checked = 0, ok = 0;
   const funding = { needed: 0, had: 0, unknown: 0 };
   const failures: { sellTx: string; buyTx: string; detail: string }[] = [];
@@ -154,7 +159,8 @@ export async function verifyEvidence(db: Db, evidence: { wallet: string; src: st
     if (!r) {
       try {
         const sold = netOut(e.sellTx, e.wallet, e.src), bought = -netOut(e.buyTx, e.wallet, e.dst);
-        const c = await verifyEdge({ ...e, soldAmt: sold > 0 ? sold : null, boughtAmt: bought > 0 ? bought : null });
+        const pay = (payOf.get(e.buyTx, e.wallet, e.dst) as any)?.from_token ?? null;
+        const c = await verifyEdge({ ...e, soldAmt: sold > 0 ? sold : null, boughtAmt: bought > 0 ? bought : null, pay });
         put.run(e.sellTx, e.buyTx, e.wallet, c.ok ? 1 : 0, c.detail, Math.floor(Date.now() / 1000), CHECK_VERSION, c.funding ?? null);
         r = { ok: c.ok ? 1 : 0, detail: c.detail, funding: c.funding ?? null };
       } catch (err) {

@@ -442,12 +442,19 @@ function renderMethod() {
     <table class="kv">${s.prorataTopPairs.slice(0, 5).map((p) => `<tr><td>${esc(sym(p.src))} → ${esc(sym(p.dst))}</td><td>${fmtUsd(p.fifoUsd)} FIFO · ${fmtUsd(p.prorataUsd)} pro-rata</td></tr>`).join("")}</table>`;
 }
 
+/** Wilson 95% interval for k of n. */
+const wilson = (k, n) => {
+  const z = 1.96, p = k / n, d = 1 + z * z / n, c = (p + z * z / (2 * n)) / d, h = (z * Math.sqrt(p * (1 - p) / n + z * z / (4 * n * n))) / d;
+  return [Math.max(0, c - h), Math.min(1, c + h)];
+};
+
 /** How often the buy could not have been paid without the sale: a direct test of the method's main assumption. */
 function fundingNote(v) {
   const f = v.funding;
   const n = f ? f.needed + f.had : 0;
   if (!n) return "";
-  return `<p>A test of that assumption: in ${f.needed} of the ${n} confirmed pairs paid in SOL or a stablecoin, the buy spent more of it than the wallet held just before the sale, so money that arrived with or after the sale paid for at least part of the buy. In the other ${f.had} the wallet could have paid from money it already held${f.unknown ? `; ${f.unknown} more were one transaction or paid in another asset` : ""}.</p>`;
+  const [lo, hi] = wilson(f.needed, n);
+  return `<p>A test of that assumption: had the sale not happened, could the wallet have paid for the buy from what it held just before it? In ${f.needed} of the ${n} confirmed pairs paid in SOL or a stablecoin (${pct(f.needed / n)}, 95% interval ${pct(lo)}–${pct(hi)}; pairs are drawn in proportion to dollars, so this is a dollar-weighted share), it could not: the sale's money paid for at least part of the buy. In the other ${f.had} the wallet held enough anyway, so "the proceeds bought it" is an attribution there, not a traced payment${f.unknown ? `; ${f.unknown} more were one transaction or paid in another asset and are not tested` : ""}.</p>`;
 }
 
 /** Long-tail sellers on the tape by trade count: where the bot line falls, and why most tape dollars sit past it. */

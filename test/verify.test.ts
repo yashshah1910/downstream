@@ -31,26 +31,42 @@ test("a reported amount moving in a non-signer's account is found (smart-wallet 
 });
 
 const SOLM = "So11111111111111111111111111111111111111112";
-const solTx = (pre: number, post: number, fee = 5000) => ({
-  transaction: { message: { accountKeys: [{ pubkey: "w", signer: true }] } },
-  meta: { fee, preBalances: [pre * 1e9], postBalances: [post * 1e9], preTokenBalances: [], postTokenBalances: [] },
+const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+/** A transaction where the trader "w" (and a co-signing relayer "r" holding 100 SOL) goes from pre to post SOL. */
+const solTx = (pre: number, post: number, opts: { fee?: number; tokens?: any[]; preTokens?: any[] } = {}) => ({
+  transaction: { message: { accountKeys: [{ pubkey: "w", signer: true }, { pubkey: "r", signer: true }] } },
+  meta: { fee: opts.fee ?? 5000, preBalances: [pre * 1e9, 100e9], postBalances: [post * 1e9, 100e9], preTokenBalances: opts.preTokens ?? [], postTokenBalances: opts.tokens ?? [] },
+});
+const E = { wallet: "w", dst: "MEMEB", pay: SOLM, sameTx: false };
+const held = [{ owner: "w", mint: "MEMEB", uiTokenAmount: { uiAmount: 5, amount: "5" } }]; // already holds the token: no rent
+
+test("funding: without the sale's proceeds, could the wallet have paid for the buy?", () => {
+  // Held 0.2 SOL; the sale brought 1 SOL; the buy spent 1 SOL.
+  assert.equal(fundingOf(solTx(0.2, 1.2), solTx(1.2, 0.2, { preTokens: held }), E), "needed");
+  // Held 5 SOL: it could have paid for the 1 SOL buy anyway.
+  assert.equal(fundingOf(solTx(5, 6), solTx(6, 5, { preTokens: held }), E), "had");
+  // 3 SOL arrived from elsewhere between the sale and the buy: the buy did not need the sale.
+  assert.equal(fundingOf(solTx(0.2, 1.2), solTx(4.2, 3.2, { preTokens: held }), E), "had");
+  // Held 5, sold for 1, then spent 5.1 elsewhere: by the buy, only the sale's money was left.
+  assert.equal(fundingOf(solTx(5, 6), solTx(0.9, 0.1, { preTokens: held }), E), "needed");
+  assert.equal(fundingOf(solTx(5, 6), solTx(6, 5), { ...E, sameTx: true }), null, "one transaction: no before and after");
+  assert.equal(fundingOf(solTx(5, 6), solTx(6, 5), { ...E, pay: "WBTC" }), null, "paid in a non-money asset: not tested");
 });
 
-test("funding: a buy bigger than the wallet's money before the sale needed the proceeds", () => {
-  // Held 0.2 SOL before selling; the sale brought 1 SOL; the buy spent 1 SOL.
-  assert.equal(fundingOf(solTx(0.2, 1.2), solTx(1.2, 0.2), false), "needed");
-  // Held 5 SOL before selling: it could have paid for the 1 SOL buy without the sale.
-  assert.equal(fundingOf(solTx(5, 6), solTx(6, 5), false), "had");
-  assert.equal(fundingOf(solTx(5, 6), solTx(6, 5), true), null, "one transaction: no separate before and after");
-  assert.equal(fundingOf(solTx(5, 6), solTx(6, 6.0001), false), null, "the buy spent no money token");
+test("funding: the relayer's SOL does not count, and rent only when the buy opens an account", () => {
+  // The co-signer's 100 SOL would make every buy look affordable if signer balances were pooled.
+  assert.equal(fundingOf(solTx(0.1, 0.6), solTx(0.6, 0.1, { preTokens: held }), E), "needed");
+  // Held 0.001 SOL, sold for 0.002, and the buy took all 0.003: 0.00204 of it was a new account's rent, so the
+  // token itself cost under 0.001, which the wallet had anyway. Without a new account, the whole 0.003 bought the token.
+  assert.equal(fundingOf(solTx(0.001, 0.003), solTx(0.003, 0), E), "had");
+  assert.equal(fundingOf(solTx(0.001, 0.003), solTx(0.003, 0, { preTokens: held }), E), "needed");
 });
 
 test("funding: a stablecoin buy is compared in that stablecoin", () => {
-  const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
   const bal = (n: number) => [{ owner: "w", mint: USDC, uiTokenAmount: { uiAmount: n, amount: String(n) } }];
-  const sell = { ...solTx(3, 3), meta: { ...solTx(3, 3).meta, preTokenBalances: bal(50), postTokenBalances: bal(250) } };
-  const buy = { ...solTx(3, 3), meta: { ...solTx(3, 3).meta, preTokenBalances: bal(250), postTokenBalances: bal(50) } };
-  assert.equal(fundingOf(sell, buy, false), "needed", "200 USDC spent, 50 held before; the 3 SOL does not count");
+  const sell = solTx(3, 3, { preTokens: bal(50), tokens: bal(250) });
+  const buy = solTx(3, 3, { preTokens: [...bal(250), ...held], tokens: bal(50) });
+  assert.equal(fundingOf(sell, buy, { ...E, pay: USDC }), "needed", "200 USDC spent, 50 without the sale; the 3 SOL does not count");
   assert.equal(balanceBefore(sell, ["w"], USDC), 50);
   assert.equal(balanceBefore(sell, ["w"], SOLM), 3);
 });
