@@ -1,27 +1,31 @@
 Where did Solana's exit money go on 11 Dec 2026?
 
-Within 12 hours, 57% of what non-bot sellers on Solana's 171 busiest long-tail pools took out of long-tail tokens was back in long-tail tokens. (provisional)
+Non-bot sellers on Solana's 182 busiest long-tail pools took $33.4M out of long-tail tokens. Within 24 hours, 67% was back in long-tail tokens. (provisional)
 
 We followed the wallets. 🧵
 
 ---
 
-Bots and market makers, 97% of exit dollars on the pool tape, are set aside. Depending on how many trades a day mark a wallet as one, the figure is 53%–68%.
+Bots and market makers, 96% of exit dollars on the pool tape, are set aside. Depending on how many trades a day mark a wallet as one, the figure is 62%–76%.
 
 ---
 
-How fast: half of all reloads into another long-tail token came within 25 min of the sale (counting only reloads within 12 hours).
+How fast: half of all reloads into another long-tail token came within 32 min of the sale.
 
-Within 12 hours: bought majors 1%, bought tokenized stocks 0.5%, not yet moved on from a pool's quote asset 5%, not redeployed onchain 37%.
-
----
-
-Strongest magnet: $Punch, pulling ~$1.41M of other tokens' exit money from 1354 wallets that had sold 1040 different tokens.
+Within 24 hours: bought majors 1%, bought tokenized stocks 0.8%, parked in a pool's quote asset 4%, not redeployed onchain 27%.
 
 ---
 
-Winners vs losers (sellers who bought within the window): at a profit, 68% went back into the trenches; at a loss, 74%. The intervals do not overlap.
+Strongest magnet: $Punch, pulling $1.24M of other tokens' exit money from 1781 wallets that had sold 1216 different tokens.
 
 ---
 
-Built on @coingecko_api onchain trades: each flow links two Solana trades by the same wallet; 47/50 pairs, sampled by dollars, were confirmed onchain. Method and open data in the repo. @superteam
+Winners vs losers (sellers who bought within the window): at a profit, 79% went back into the trenches; at a loss, 83%. The intervals do not overlap.
+
+---
+
+The typical seller is stickier than the typical dollar: the median seller put 86% of their exits back into long-tail tokens within 24 hours, against 67% of all exit dollars.
+
+---
+
+Built on @coingecko_api onchain trades: each flow links two Solana trades by the same wallet; 49/50 pairs, sampled by dollars, were confirmed onchain. Method and open data in the repo. @superteam

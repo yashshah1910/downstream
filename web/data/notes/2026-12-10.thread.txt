@@ -1,6 +1,6 @@
 Where did Solana's exit money go on 10 Dec 2026?
 
-Non-bot sellers on Solana's 176 busiest long-tail pools took $23.0M out of long-tail tokens. Within 24 hours, 69% was back in long-tail tokens.
+Non-bot sellers on Solana's 176 busiest long-tail pools took $24.6M out of long-tail tokens. Within 24 hours, 70% was back in long-tail tokens.
 
 We followed the wallets. 🧵
 
@@ -10,13 +10,13 @@ Bots and market makers, 98% of exit dollars on the pool tape, are set aside. Dep
 
 ---
 
-How fast: half of all reloads into another long-tail token came within 38 min of the sale.
+How fast: half of all reloads into another long-tail token came within 36 min of the sale.
 
 Within 24 hours: bought majors 1%, bought tokenized stocks 0.4%, parked in a pool's quote asset 6%, not redeployed onchain 23%.
 
 ---
 
-Strongest magnet: $QEPE, pulling $369k of other tokens' exit money from 787 wallets that had sold 482 different tokens.
+Strongest magnet: $QEPE, pulling $383k of other tokens' exit money from 875 wallets that had sold 520 different tokens.
 
 ---
 
@@ -24,7 +24,7 @@ Winners vs losers (sellers who bought within the window): at a profit, 78% went 
 
 ---
 
-The typical seller is stickier than the typical dollar: the median seller put 84% of their exits back into long-tail tokens within 24 hours, against 69% of all exit dollars.
+The typical seller is stickier than the typical dollar: the median seller put 83% of their exits back into long-tail tokens within 24 hours, against 70% of all exit dollars.
 
 ---
 
