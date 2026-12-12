@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { openDb } from "../src/db.ts";
 import { api } from "../src/onchain.ts";
-import { fetchHours, pollPoolRange } from "../src/collect.ts";
+import { dayHours, fetchHours, fetchRange, pollPoolRange, settleDay } from "../src/collect.ts";
 import { RateLimiter } from "../src/http.ts";
 
 const H = 3600, T0 = 1_796_860_800; // 10 Dec 2026 00:00 UTC
@@ -79,4 +79,38 @@ test("tapeHoles flags a busy pool's late start and long pause, not a quiet pool'
   assert.deepEqual(holes.sort(), ["BUSY gap 5", "LATE late 1"]);
   db.prepare("INSERT INTO tape_verified (pool, from_ts) VALUES ('BUSY', ?), ('BUSY', ?)").run(T0 + 4 * H, T0 + 5 * H);
   assert.deepEqual(tapeHoles(db, day).map((h) => h.pool), ["LATE"]);
+});
+
+test("a window ending mid-minute is read to the start of that minute, and polling resumes there", async () => {
+  const db = openDb(":memory:");
+  const lim = new RateLimiter(600_000);
+  stub();
+  const r = await fetchRange(db, { address: "P", dex: null }, lim, T0, T0 + 1250); // ends 20m50s in
+  assert.equal(r.until, T0 + 1200, "stops at 20:00, not 20:50");
+  assert.equal(r.complete, true);
+});
+
+test("a pool far behind catches up hour by hour instead of re-reading the same capped window", async () => {
+  const db = openDb(":memory:");
+  const calls = stub([T0 + H]); // one busy hour that always hits the cap
+  db.prepare("INSERT INTO pools (address, dex, first_seen, last_seen, range_to) VALUES ('P', NULL, ?, ?, ?)").run(T0, T0, T0);
+  const pool = db.prepare("SELECT * FROM pools WHERE address='P'").get() as any;
+  await pollPoolRange(db, pool, new RateLimiter(600_000), T0 + 5 * H + 600);
+  const after = db.prepare("SELECT range_to FROM pools WHERE address='P'").get() as any;
+  assert.equal(after.range_to, T0 + 5 * H + 600, "range_to reaches the poll's end");
+  assert.deepEqual((db.prepare("SELECT from_ts FROM tape_gaps").all() as any[]).map((g) => g.from_ts - T0), [H], "the capped hour is recorded");
+  assert.ok(calls.length < 300, "no endless re-reads");
+});
+
+test("settleDay reads only the pool-hours not yet read to the end", async () => {
+  const db = openDb(":memory:");
+  const day = "2026-12-10";
+  db.prepare("INSERT INTO pools (address, dex, base_token, quote_token, first_seen, last_seen, created_at) VALUES ('P', NULL, 'MEME', 'So11111111111111111111111111111111111111112', ?, ?, ?)").run(T0 + 2 * H, T0 + 20 * H, T0 + 3 * H + 5);
+  for (let h = 3; h < 24; h++) if (h !== 7 && h !== 22) db.prepare("INSERT INTO tape_verified (pool, from_ts) VALUES ('P', ?)").run(T0 + h * H);
+  assert.equal(dayHours(db, day).length, 21, "from the pool's creation hour (03:00) to the day's end");
+  const calls = stub();
+  const r = await settleDay(db, day, () => {});
+  assert.equal(r.hours, 2);
+  assert.deepEqual(calls, ["07:00-", "22:00-"], "one call per unread hour, nothing else");
+  assert.equal(dayHours(db, day).filter((x) => !x.verified).length, 0);
 });

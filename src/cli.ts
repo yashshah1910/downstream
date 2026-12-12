@@ -1,6 +1,6 @@
 // Command line entry: collect | loop | follow | build | verify | status
 import { openDb } from "./db.ts";
-import { backfillDay, cycle } from "./collect.ts";
+import { backfillDay, cycle, dayHours, settleDay } from "./collect.ts";
 import { hasProKey, ROOT } from "./config.ts";
 import { gtLimiter, proLimiter } from "./onchain.ts";
 import { sleep } from "./http.ts";
@@ -55,6 +55,8 @@ async function main() {
         for (;;) {
           try {
             const today = dayOf(Date.now() / 1000);
+            // Settle the ended days' tape first (cheap once done), so sampling sees every seller.
+            for (const d of [addDays(today, -1), addDays(today, -2)]) await settleDay(db, d, log);
             const calls = await runFollow(db, [addDays(today, -2), addDays(today, -1)], log);
             if (calls) log(`follow: ${calls} calls`);
           } catch (e) {
@@ -86,6 +88,15 @@ async function main() {
           : args.includes("--holes") ? new Set(tapeHoles(db, day).map((h) => h.pool)) : undefined;
         if (only && !only.size) { log(`backfill ${day}: no holes`); continue; }
         log(`backfill ${day}: ${await backfillDay(db, day, log, only)} trades`);
+      }
+      break;
+    }
+    case "settle": {
+      // npm run settle -- 2026-12-10 [--dry]: read every pool-hour of the day's frame not yet read to the end.
+      for (const day of process.argv.slice(3).filter((a) => /^\d{4}-\d{2}-\d{2}$/.test(a))) {
+        const h = dayHours(db, day);
+        log(`settle ${day}: ${h.filter((x) => x.verified).length} of ${h.length} pool-hours read to the end`);
+        if (!process.argv.includes("--dry")) await settleDay(db, day, log);
       }
       break;
     }

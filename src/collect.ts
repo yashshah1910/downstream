@@ -111,8 +111,12 @@ const MAX_RANGE_PAGES = 150;
  * whole minutes). `complete` is false when the page cap stopped it with a cursor still pending.
  */
 export async function fetchRange(db: Db, pool: { address: string; dex: string | null }, limiter: RateLimiter,
-  from: number, until: number, maxPages = MAX_RANGE_PAGES): Promise<{ inserted: number; rows: number; complete: boolean }> {
+  from: number, until: number, maxPages = MAX_RANGE_PAGES): Promise<{ inserted: number; rows: number; complete: boolean; until: number }> {
+  // The endpoint takes whole minutes and stops at the start of the `to` minute, so the window is read up to
+  // that minute and the caller resumes from it; a window ending mid-minute would silently lose the remainder.
+  until = Math.floor(until / 60) * 60;
   let inserted = 0, rows = 0, pages = 0, cursor: string | undefined;
+  if (until <= from) return { inserted, rows, complete: true, until: from };
   do {
     await limiter.take();
     const doc = await api.poolTradesRange(pool.address, isoMin(from), isoMin(until), config.minTradeUsd, cursor);
@@ -123,7 +127,7 @@ export async function fetchRange(db: Db, pool: { address: string; dex: string | 
     inserted += insertTrades(db, page, "pool", pool.address);
     cursor = doc.meta?.next_cursor ?? undefined;
   } while (cursor && ++pages < maxPages);
-  return { inserted, rows, complete: !cursor };
+  return { inserted, rows, complete: !cursor, until };
 }
 
 /**
@@ -144,7 +148,7 @@ export async function fetchHours(db: Db, pool: { address: string; dex: string | 
     try {
       const r = await fetchRange(db, pool, limiter, h, until, 200);
       inserted += r.inserted;
-      if (r.complete) { clear.run(pool.address, h, until); if (until - h >= H || until % H === 0) verified.run(pool.address, Math.floor(h / H) * H); }
+      if (r.complete) { clear.run(pool.address, h, r.until); if (h % H === 0 && r.until - h >= H) verified.run(pool.address, h); }
       else { gap.run(pool.address, h, until, r.rows, now()); gaps++; }
     } catch (e) {
       gap.run(pool.address, h, until, -1, now()); gaps++;
@@ -168,13 +172,18 @@ export async function pollPoolRange(db: Db, pool: { address: string; dex: string
   let backlog = 0;
   if (pool.range_to == null && pool.created_at && pool.created_at < sight && pool.created_at > sight - NEW_POOL_BACKLOG)
     backlog = (await fetchHours(db, pool, limiter, pool.created_at, sight, log)).inserted;
-  const from = Math.max(pool.range_to ?? sight, untilTs - 2 * 86400);
+  let from = Math.max(pool.range_to ?? sight, untilTs - 2 * 86400);
   if (untilTs - from < 60) return backlog;
+  // Far behind (a restart, an outage, a burst): catch up hour by hour, so the page cap cannot pin the pool to
+  // the same window forever. Hours that still hit the cap are recorded in tape_gaps and repaired by settleDay.
+  let caught = 0;
+  const lastHour = Math.floor(untilTs / 3600) * 3600;
+  if (lastHour - from > 2 * 3600) { caught = (await fetchHours(db, pool, limiter, from, lastHour, log)).inserted; from = lastHour; }
   const r = await fetchRange(db, pool, limiter, from, untilTs);
   const ts = now();
   db.prepare(`UPDATE pools SET last_polled=?, polls=polls+1, due_at=?, range_to=?, saturated=saturated+? WHERE address=?`)
-    .run(ts, ts + RANGE_EVERY, r.complete ? untilTs : from, r.complete ? 0 : 1, pool.address);
-  return backlog + r.inserted;
+    .run(ts, ts + RANGE_EVERY, r.complete ? r.until : from, r.complete ? 0 : 1, pool.address);
+  return backlog + caught + r.inserted;
 }
 const isoMin = (ts: number) => new Date(ts * 1000).toISOString().slice(0, 16);
 
@@ -252,4 +261,48 @@ export async function backfillDay(db: Db, day: string, log: (s: string) => void,
     .run(now(), now(), total, only ? `${day} (${only.size} pools)` : day);
   if (gaps) log(`backfill ${day}: ${gaps} pool-hours still hit the page cap; recorded in tape_gaps`);
   return total;
+}
+
+/** The pools that make up a day's frame: listed at any time during the day, or with tape trades that day. */
+export function dayPools(db: Db, day: string): { address: string; dex: string | null; created_at: number | null }[] {
+  const d0 = Math.floor(Date.parse(`${day}T00:00:00Z`) / 1000);
+  return (db.prepare(`SELECT address, dex, base_token, quote_token, created_at FROM pools
+      WHERE (first_seen < ? AND last_seen >= ?) OR address IN (SELECT DISTINCT pool FROM trades WHERE source='pool' AND ts >= ? AND ts < ?)`)
+    .all(d0 + 86400, d0, d0, d0 + 86400) as any[]).filter((p) => isInteresting(p.base_token, p.quote_token));
+}
+
+/** Pool-hours of a day's frame (from each pool's creation hour) and which of them a fetch has read to the end. */
+export function dayHours(db: Db, day: string): { pool: { address: string; dex: string | null }; hour: number; verified: boolean }[] {
+  const H = 3600, d0 = Math.floor(Date.parse(`${day}T00:00:00Z`) / 1000);
+  const end = Math.min(d0 + 86400, Math.floor((now() - 90) / H) * H);
+  const done = new Set((db.prepare("SELECT pool, from_ts FROM tape_verified WHERE from_ts >= ? AND from_ts < ?").all(d0, d0 + 86400) as any[])
+    .map((r) => `${r.pool}|${r.from_ts}`));
+  const out: { pool: { address: string; dex: string | null }; hour: number; verified: boolean }[] = [];
+  for (const p of dayPools(db, day))
+    for (let h = Math.max(d0, Math.floor((p.created_at ?? d0) / H) * H); h < end; h += H)
+      out.push({ pool: p, hour: h, verified: done.has(`${p.address}|${h}`) });
+  return out;
+}
+
+/**
+ * Settle a day's tape: read every pool-hour of the day's frame that no fetch has read to the end yet, hour by
+ * hour. Live polling can miss trades (a restart, a stalled pool, a pool listed late); settling makes the final
+ * tape independent of how the live polls went, and `tape_verified` then proves which hours are complete.
+ */
+export async function settleDay(db: Db, day: string, log: (s: string) => void, limiter = new RateLimiter(config.followRpm)): Promise<{ hours: number; inserted: number; gaps: number }> {
+  const todo = dayHours(db, day).filter((x) => !x.verified);
+  const byPool = new Map<string, { pool: { address: string; dex: string | null }; hours: number[] }>();
+  for (const x of todo) { const e = byPool.get(x.pool.address) ?? { pool: x.pool, hours: [] }; e.hours.push(x.hour); byPool.set(x.pool.address, e); }
+  let inserted = 0, gaps = 0, i = 0;
+  for (const { pool, hours } of byPool.values()) {
+    // Contiguous runs of unread hours, one fetchHours call each.
+    for (let a = 0; a < hours.length;) {
+      let b = a; while (b + 1 < hours.length && hours[b + 1] === hours[b] + 3600) b++;
+      const r = await fetchHours(db, pool, limiter, hours[a], hours[b] + 3600, (s) => log(`settle ${day} ${s}`));
+      inserted += r.inserted; gaps += r.gaps; a = b + 1;
+    }
+    if (++i % 25 === 0) log(`settle ${day}: ${i}/${byPool.size} pools, ${inserted} trades added`);
+  }
+  if (todo.length) log(`settle ${day}: ${todo.length} pool-hours read, ${inserted} trades added, ${gaps} still capped or failed`);
+  return { hours: todo.length, inserted, gaps };
 }

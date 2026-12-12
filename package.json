@@ -15,6 +15,7 @@
     "collector:status": "sh scripts/collector.sh status",
     "follow": "node --no-warnings src/cli.ts follow",
     "backfill": "node --no-warnings src/cli.ts backfill",
+    "settle": "node --no-warnings src/cli.ts settle",
     "build": "node --no-warnings src/cli.ts build",
     "verify": "node --no-warnings src/cli.ts verify",
     "start": "node --no-warnings src/server.ts",
