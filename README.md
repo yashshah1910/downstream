@@ -44,7 +44,7 @@ To collect your own data you need a CoinGecko API key on the Analyst plan or abo
 
 ```bash
 cp .env.example .env               # then put your key in COINGECKO_API_KEY
-npm run collector:start            # pool tape every 15 min + wallet follow-ups, in the background
+npm run collector:start            # pool tape every 15 min; once a day ends, settle its tape, then follow its sellers
 npm run collector:status           # is it running, last log lines (collector:stop to stop)
 npm run backfill -- 2026-12-09     # optional: fill a past day (the range endpoints reach back 30 days)
 npm run build                      # compute the last 3 days into web/data/
@@ -57,6 +57,7 @@ Other commands:
 |---|---|
 | `npm run status` | How many trades, wallets and pools are stored |
 | `npm run follow -- 2026-12-10 --force --max 200` | Follow sampled sellers of a day now, even if it has not ended (provisional) |
+| `npm run settle -- 2026-12-10 [--dry]` | Read every pool-hour of an ended day that no fetch has read to the end yet (the collector does this itself) |
 | `npm run build -- 2026-12-10` | Rebuild one day, including onchain verification of 50 edges |
 | `npm test` | Unit tests for the attribution and index math |
 | `npm run typecheck` | TypeScript check (run `npm install` first for the dev dependencies) |
@@ -105,7 +106,7 @@ On day 1 we checked that wallet trades return the same trade IDs as the pool tap
 ## How Solana is used
 
 - **The dataset is Solana onchain swap behaviour.** Every flow on the dashboard links to its two Solana transaction signatures on Solscan.
-- **Onchain verification.** Each build re-fetches 50 edges, drawn reproducibly in proportion to their dollars, with `getTransaction` from a Solana RPC. It checks that the trader signed both transactions, that the sold token left the signer set in the sale and the bought token arrived in the purchase, and that both balance changes match the token amounts CoinGecko reported (within 2%). This confirms the trades themselves; that the sale's proceeds paid for the buy is the method's assumption, and verification tests it too: in about a third of confirmed pairs the buy spent more SOL or stablecoin than the wallet held before the sale, so the sale's money must have paid for part of it; in the rest the wallet could have paid from money it already had (METHODS §4). The dashboard shows the result (for example "47 of 50 sampled trades confirmed onchain") and lists each failure with its reason.
+- **Onchain verification.** Each build re-fetches 50 edges, drawn reproducibly in proportion to their dollars, with `getTransaction` from a Solana RPC. It checks that the trader signed both transactions, that the sold token left the signer set in the sale and the bought token arrived in the purchase, and that both balance changes match the token amounts CoinGecko reported (within 2%). This confirms the trades themselves. That the sale's proceeds paid for the buy is the method's assumption, and verification tests it too: had the sale not happened, could the wallet have paid for the buy from what it held just before it? The dashboard gives the share of pairs where it could not, with an interval (METHODS §4). The dashboard shows the result (for example "47 of 50 sampled trades confirmed onchain") and lists each failure with its reason.
 - **Wallet connection (read-only).** "Your flow" can fill in the address from Phantom, Solflare or any injected Solana wallet. Nothing is signed.
 
 **Wallet addresses.** The snapshots name the wallets behind sampled trades, with links to their transactions. These are public onchain addresses, already visible on any explorer; Downstream adds no identity to them and stores no personal data. The "Your wallet" lookup runs on request; its result is cached in memory for a few minutes and never written to disk.
