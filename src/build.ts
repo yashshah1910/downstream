@@ -326,6 +326,8 @@ export function writeSnapshot(snap: DaySnapshot, fng?: [string, number, string][
     horizonHours: snap.rates.horizonHours,
     // Retention within an hour is observed on every day, provisional or not: the like-for-like series.
     ret1h: snap.rates.byLag.find((l) => l.within === "1h")?.retention ?? null,
+    /** Retention at each shorter window, so a provisional day can be compared with a final one like for like. */
+    retByLag: Object.fromEntries(snap.rates.byLag.filter((l) => l.coverage > 0).map((l) => [l.within, l.retention])),
     botRange: snap.sensitivity.botCutoffs.length
       ? [Math.min(...snap.sensitivity.botCutoffs.map((b) => b.retention)), Math.max(...snap.sensitivity.botCutoffs.map((b) => b.retention))] : null,
     verified: snap.verification ? [snap.verification.ok, snap.verification.checked] : null,

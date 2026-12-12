@@ -45,19 +45,40 @@ function fitTweet(t: string): string {
   return out.trimEnd() + "…";
 }
 
-export function writeNote(s: DaySnapshot, prev?: { retention: number; horizonHours?: number; final?: boolean } | null): Note {
+export interface PrevDay { day?: string; retention: number; horizonHours?: number; final?: boolean; retByLag?: Record<string, number> }
+
+/**
+ * How a reading compares with the previous final day, like for like. A final day is compared at 24 hours. A
+ * provisional day read at a shorter window is compared with the previous day's reading at that same window, and
+ * the caveat says which way the final figure is likely to move; one read at 24 hours over part of its exits has
+ * run high in replays of final days. Shared by the note and (in the same words) the dashboard.
+ */
+export function comparison(s: DaySnapshot, prev?: PrevDay | null): { delta: string; caveat: string } {
+  const r = s.rates, h = r.horizonHours ?? 24;
+  const prevAt = prev && prev.final !== false ? (h === 24 ? prev.retention : prev.retByLag?.[`${h}h`]) : undefined;
+  const label = prev?.day ? dayLabel(prev.day).replace(/ \d{4}$/, "") : "the day before";
+  const move = (a: number, b: number) => Math.abs(a - b) < 0.005 ? "unchanged" : `${a > b ? "up" : "down"} ${Math.abs((a - b) * 100).toFixed(1)} points`;
+  if (s.final) return { delta: prevAt != null ? ` That is ${move(r.retention, prevAt)} from the day before.` : "", caveat: "" };
+  if (h === 24) return { delta: "", caveat: " Readings at 24 hours over part of a day's exits have run up to about 5 points above the final figure in replays of final days." };
+  if (prevAt == null) return { delta: "", caveat: ` The 24-hour figure is usually higher than a ${h}-hour one.` };
+  return {
+    delta: ` At the same ${h}-hour window that is ${move(r.retention, prevAt)} from ${label}.`,
+    caveat: ` The 24-hour figure is usually higher: ${label} read ${pct(prevAt)} at ${h} hours and ${pct(prev!.retention)} at 24.`,
+  };
+}
+
+export function writeNote(s: DaySnapshot, prev?: PrevDay | null): Note {
   const r = s.rates, c = s.coverage;
   const sym = (a: string) => symbolOf(s, a);
   const status = s.final ? "" : " (provisional: the 24-hour window is still open for some exits)";
   const seenTo = s.observedThrough ? `${dayLabel(new Date(s.observedThrough * 1000).toISOString().slice(0, 10)).replace(/ \d{4}$/, "")} ${new Date(s.observedThrough * 1000).toISOString().slice(11, 16)}` : null;
   const h = r.horizonHours ?? 24;
   const within = h === 24 ? "Within 24 hours" : h === 1 ? "Within an hour" : `Within ${h} hours`;
-  const horizonNote = s.final ? "" : ` (provisional: measured over exits followed for at least ${h === 1 ? "an hour" : `${h} hours`}, ${pct(r.horizonCoverage ?? 0)} of exit dollars; trades seen to ${seenTo ?? "now"} UTC. Readings this early have run up to about 5 points above the final figure)`;
+  const cmp = comparison(s, prev);
+  const horizonNote = s.final ? "" : ` (provisional: measured over exits followed for at least ${h === 1 ? "an hour" : `${h} hours`}, ${pct(r.horizonCoverage ?? 0)} of exit dollars; trades seen to ${seenTo ?? "now"} UTC.${cmp.caveat})`;
   const cuts = s.sensitivity.botCutoffs.map((b) => b.retention);
   const ci = r.retentionCI ? ` (95% interval ${pct(r.retentionCI[0])}–${pct(r.retentionCI[1])} from sampling${cuts.length > 1 ? `; ${pct(Math.min(...cuts))}–${pct(Math.max(...cuts))} across follow-up bot paces` : ""})` : "";
-  if (prev && (prev.horizonHours ?? 24) !== (r.horizonHours ?? 24)) prev = null; // never compare across horizons
-  if (prev && (!s.final || prev.final === false)) prev = null; // nor a provisional reading with a final one
-  const delta = prev ? ` That is ${Math.abs(r.retention - prev.retention) < 0.005 ? "unchanged" : `${r.retention > prev.retention ? "up" : "down"} ${Math.abs((r.retention - prev.retention) * 100).toFixed(1)} points`} from the day before.` : "";
+  const delta = cmp.delta;
   const m = s.magnets[0], f = s.feeders[0], p = s.pairs[0];
   const [win, loss] = s.winnersLosers;
   const winLose = win && loss && win.wallets >= WINLOSE_MIN_WALLETS && loss.wallets >= WINLOSE_MIN_WALLETS;

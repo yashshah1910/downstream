@@ -110,8 +110,8 @@ async function main() {
         if (!snap) { log(`build ${day}: no followed wallets yet`); continue; }
         writeSnapshot(snap, await fearGreed());
         const idx = JSON.parse(readFileSync(resolve(OUT, "index.json"), "utf8"));
-        // Compare like with like: only a previous day read at the same horizon.
-        const prev = idx.days.filter((d: any) => d.day < day && d.wallets >= 20 && (d.horizonHours ?? 24) === snap.rates.horizonHours).at(-1) ?? null;
+        // The previous final day; writeNote compares like with like (the same window) or not at all.
+        const prev = idx.days.filter((d: any) => d.day < day && d.wallets >= 20 && d.final).at(-1) ?? null;
         const note = writeNote(snap, prev);
         mkdirSync(resolve(OUT, "notes"), { recursive: true });
         writeFileSync(resolve(OUT, "notes", `${day}.md`), note.markdown);

@@ -221,7 +221,7 @@ export function computeDayIndex(wallets: WalletInput[], opts: IndexOptions): Day
   const retentionCI = B > 0 ? bootstrapRatio(units.map((u) => ({ num: u.ret, den: u.den, w: u.w, stratum: u.stratum })), B, 11) : null;
 
   const byLag = [
-    { within: "5m", s: 300 }, { within: "1h", s: 3600 }, { within: "6h", s: 6 * 3600 }, { within: "24h", s: DAY },
+    { within: "5m", s: 300 }, { within: "1h", s: 3600 }, { within: "6h", s: 6 * 3600 }, { within: "12h", s: 12 * 3600 }, { within: "24h", s: DAY },
   ].map(({ within, s }) => {
     const xs = seenFor(s), den = usdOf(xs);
     const sum = (pred: (e: Edge) => boolean) => xs.reduce((a, x) => a + x.w * edgeUsd(x, pred), 0);

@@ -44,6 +44,17 @@ test("a provisional day says so, and is not compared with a final one", () => {
   assert.match(markdown, /trades seen to 10 Dec 20:00 UTC/);
 });
 
+test("a provisional day read at a shorter window is compared with the previous final day at that window", () => {
+  const s = snapshot(false);
+  s.rates.horizonHours = 12;
+  const { markdown } = writeNote(s, { day: "2026-12-09", retention: 0.77, final: true, retByLag: { "12h": 0.6, "24h": 0.77 } });
+  assert.match(markdown, /At the same 12-hour window that is up 10\.0 points from 9 Dec/);
+  assert.match(markdown, /The 24-hour figure is usually higher: 9 Dec read 60% at 12 hours and 77% at 24/);
+  assert.ok(!/up to about 5 points above/.test(markdown), "the 24-hour replay caveat is for 24-hour readings only");
+  const at24 = snapshot(false);
+  assert.match(writeNote(at24, { retention: 0.5, final: true }).markdown, /up to about 5 points above the final figure/);
+});
+
 test("the thread's opener keeps its hook within X's 280, emoji counted double", () => {
   const s = snapshot(false);
   s.source.pools = 176;

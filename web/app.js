@@ -61,6 +61,17 @@ const sourceNote = () => {
     ? ` This day was backfilled after the fact from the ${src.pools} pools${perHour} that traded it among those still monitored when it was backfilled (live collection began ${when}); pools that had died by then are missing.`
     : ` Live collection began ${when}; the hours before that were backfilled from the pools still monitored at backfill time, so short-lived pools are under-counted. In all, ${src.pools} pools appear on the day's tape${perHour}.`) + capped + holesNote() + completenessNote();
 };
+/** The same comparison as the daily note (src/report.ts, comparison): a provisional day against the previous final day at the same window. */
+const provisionalCaveat = () => {
+  const h = DAY.rates.horizonHours ?? 24;
+  if (h === 24) return " Readings at 24 hours over part of a day's exits have run up to about 5 points above the final figure in replays of final days.";
+  const prev = IDX.days.filter((d) => d.day < DAY.day && d.final && d.wallets >= 20).at(-1);
+  const at = prev?.retByLag?.[`${h}h`];
+  if (at == null) return ` The 24-hour figure is usually higher than a ${h}-hour one.`;
+  const r = DAY.rates.retention, label = dayLabel(prev.day).replace(/ \d{4}$/, "");
+  const move = Math.abs(r - at) < 0.005 ? "unchanged" : `${r > at ? "up" : "down"} ${Math.abs((r - at) * 100).toFixed(1)} points`;
+  return ` At the same ${h}-hour window that is ${move} from ${label}, which read ${pct(at)} at ${h} hours and ${pct(prev.retention)} at 24, so the 24-hour figure is usually higher.`;
+};
 /** Who the headline is about: sellers found on the monitored pools (their exits count in any pool). */
 const onPools = () => (DAY.source?.pools ? `Solana's ${DAY.source.pools} busiest long-tail pools` : "Solana's busiest long-tail pools");
 const showDollars = () => (DAY.sampling?.followRate ?? 0) >= 0.9;
@@ -146,7 +157,7 @@ function renderLede() {
     `${examined.toLocaleString()}${smp?.sampled ? ` of ${smp.sampled.toLocaleString()}` : ""} sampled sellers examined (${(smp?.followed ?? c.wallets).toLocaleString()} people followed, ${c.wallets.toLocaleString()} of them with a long-tail exit that day; ${(smp?.bots ?? 0).toLocaleString()} found to be bots).` +
     sourceNote() +
     (showDollars() ? "" : " Dollar figures are estimates (marked ~) until 90% are examined.") +
-    (DAY.final ? "" : ` Provisional: measured over exits followed for at least ${(r.horizonHours ?? 24) === 1 ? "an hour" : `${r.horizonHours ?? 24} hours`} (${pct(r.horizonCoverage ?? 0)} of exit dollars), trades seen to ${seenTo ?? "now"} UTC. The 24-hour figure comes when the window closes; replays of final days put readings this early up to about 5 points above it.`);
+    (DAY.final ? "" : ` Provisional: measured over exits followed for at least ${(r.horizonHours ?? 24) === 1 ? "an hour" : `${r.horizonHours ?? 24} hours`} (${pct(r.horizonCoverage ?? 0)} of exit dollars), trades seen to ${seenTo ?? "now"} UTC.${provisionalCaveat()}`);
   const v = DAY.verification;
   $("#verified").innerHTML = v && v.checked
     ? `<a href="#method">${v.ok} of ${v.checked} sampled trade pairs confirmed onchain</a>`
