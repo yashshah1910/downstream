@@ -210,15 +210,16 @@ export interface TapeCompleteness { hoursRead: number; hours: number; followedTr
 
 /**
  * Two measures of whether the day's tape is complete. (1) Of the pool-hours in the day's frame, how many a fetch
- * read to the end (tape_verified). (2) An independent check: of the $25+ trades that followed (non-bot) sellers
+ * read to the end (tape_verified). (2) An independent check: of the $25+ buys that followed (non-bot) sellers
  * made that day in the frame's pools, found through their own wallet histories, the share also on the pool tape,
- * by count and by dollars. A trade a wallet history shows but the tape lacks is a trade the tape missed.
+ * by count and by dollars. A trade a wallet history shows but the tape lacks is a trade the tape missed. Only buys
+ * count: a wallet enters the sample through a sale on the tape, so its sales are partly on the tape by construction.
  */
 export function tapeCompleteness(db: Db, day: string): TapeCompleteness {
   const d0 = dayStart(day), d1 = d0 + DAY;
   const hrs = dayHours(db, day);
   const created = new Map(dayPools(db, day).map((p) => [p.address, p.created_at ?? 0]));
-  const q = db.prepare("SELECT pool, source, usd, ts FROM trades WHERE wallet=? AND ts>=? AND ts<? AND anomalous=0 AND usd>=?");
+  const q = db.prepare("SELECT pool, source, usd, ts FROM trades WHERE wallet=? AND ts>=? AND ts<? AND anomalous=0 AND usd>=? AND kind='buy'");
   let followedTrades = 0, onTape = 0, usdAll = 0, usdOn = 0;
   for (const { wallet } of db.prepare("SELECT wallet FROM follows WHERE day=? AND status<>'bot'").all(day) as any[]) {
     for (const t of q.all(wallet, d0, d1, MIN_TAPE_CHECK_USD) as any[]) {
@@ -286,7 +287,9 @@ export async function buildDay(db: Db, day: string, enrich = hasProKey(), verify
     verification = { ...v, rpc: config.rpcUrl.includes("api.mainnet-beta.solana.com") ? "public mainnet RPC" : "configured mainnet RPC" };
   }
   const firstTape = (db.prepare("SELECT MIN(first_seen) m FROM pools").get() as any).m ?? 0;
-  const tapePools = (db.prepare("SELECT COUNT(DISTINCT pool) n FROM trades WHERE source='pool' AND ts >= ? AND ts < ?").get(dayStart(day), dayStart(day) + DAY) as any).n ?? 0;
+  // Pools on the day's tape with a long-tail side (pools of majors, stocks or money alone are polled but hold no long-tail sellers).
+  const poolTokens = db.prepare("SELECT DISTINCT pool, from_token a, to_token b FROM trades WHERE source='pool' AND ts >= ? AND ts < ?").all(dayStart(day), dayStart(day) + DAY) as any[];
+  const tapePools = new Set(poolTokens.filter((r) => classify(r.a, meta(r.a)) === "longtail" || classify(r.b, meta(r.b)) === "longtail").map((r) => r.pool)).size;
   const hourlyPools = new Array(24).fill(0);
   for (const r of db.prepare(`SELECT CAST((ts - ?) / 3600 AS INTEGER) h, COUNT(DISTINCT pool) n FROM trades
       WHERE source='pool' AND ts >= ? AND ts < ? GROUP BY h`).all(dayStart(day), dayStart(day), dayStart(day) + DAY) as any[]) hourlyPools[r.h] = r.n;

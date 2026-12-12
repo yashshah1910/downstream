@@ -46,7 +46,7 @@ const holesNote = () => {
 const completenessNote = () => {
   const c = DAY.source?.completeness;
   if (!c?.hours) return "";
-  return ` Tape check: ${c.hoursRead.toLocaleString("en-US")} of ${c.hours.toLocaleString("en-US")} pool-hours read end to end${c.followedTrades ? `; of followed sellers' $25+ trades in these pools, found through their own wallet histories, ${pct(c.onTape / c.followedTrades, 1)} (${pct(c.usdOnTape, 1)} of the dollars) are on the tape` : ""}.`;
+  return ` Tape check: ${c.hoursRead.toLocaleString("en-US")} of ${c.hours.toLocaleString("en-US")} pool-hours read end to end${c.followedTrades ? `; of followed sellers' $25+ buys in these pools, found through their own wallet histories (buys, because a wallet enters the sample through a sale on the tape), ${pct(c.onTape / c.followedTrades, 1)} (${pct(c.usdOnTape, 1)} of the dollars) are on the tape` : ""}.`;
 };
 const sourceNote = () => {
   const src = DAY.source, d0 = DAY.dayStart;
@@ -59,7 +59,7 @@ const sourceNote = () => {
   const capped = src.capped?.length ? ` ${src.capped.length} pool-hours were too busy to fetch in full and are incomplete.` : "";
   return (src.liveFrom >= d0 + 86400
     ? ` This day was backfilled after the fact from the ${src.pools} pools${perHour} that traded it among those still monitored when it was backfilled (live collection began ${when}); pools that had died by then are missing.`
-    : ` Live collection began ${when}; the hours before that were backfilled from the pools still monitored at backfill time, so short-lived pools are under-counted. In all, ${src.pools} pools appear on the day's tape${perHour}.`) + capped + holesNote() + completenessNote();
+    : ` Live collection began ${when}; the hours before that were backfilled from the pools still monitored at backfill time, so short-lived pools are under-counted. In all, ${src.pools} pools with a long-tail side appear on the day's tape${perHour}.`) + capped + holesNote() + completenessNote();
 };
 /** The same comparison as the daily note (src/report.ts, comparison): a provisional day against the previous final day at the same window. */
 const provisionalCaveat = () => {
