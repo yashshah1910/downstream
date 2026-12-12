@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { computeDayIndex } from "../src/index.ts";
-import { writeNote, xLength } from "../src/report.ts";
+import { diffHalfWidth, mixStandardised, writeNote, xLength } from "../src/report.ts";
 import type { DaySnapshot } from "../src/build.ts";
 
 const SOL = "So11111111111111111111111111111111111111112";
@@ -71,4 +71,14 @@ test("the dollar total waits until 90% of sampled sellers are followed", () => {
   assert.match(markdown, /\*\*70%\*\* of the money non-bot sellers on Solana's 100 busiest long-tail pools took out/);
   assert.match(markdown, /once 90% of sampled sellers are followed/);
   assert.ok(!/\$2\.0k/.test(thread[0]));
+});
+
+test("mix-standardised retention re-weights each group to the other day's exit shares", () => {
+  const g = [{ group: "Casual", retention: 0.4, exitUsd: 50 }, { group: "Busy", retention: 0.8, exitUsd: 50 }];
+  // Today 60% overall; with yesterday's mix (mostly busy sellers) the same behaviour reads 72%.
+  assert.ok(Math.abs((mixStandardised(g, { Casual: 0.2, Busy: 0.8 }) as number) - 0.72) < 1e-9);
+  assert.equal(mixStandardised(g, { Casual: 1 }), null, "groups must match");
+  assert.equal(mixStandardised(g, undefined), null);
+  assert.ok(Math.abs((diffHalfWidth([0.6, 0.64], [0.7, 0.73]) as number) - 0.025) < 1e-9);
+  assert.equal(diffHalfWidth(null, [0.7, 0.73]), null);
 });

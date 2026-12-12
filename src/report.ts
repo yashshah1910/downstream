@@ -45,7 +45,26 @@ function fitTweet(t: string): string {
   return out.trimEnd() + "…";
 }
 
-export interface PrevDay { day?: string; retention: number; horizonHours?: number; final?: boolean; retByLag?: Record<string, number> }
+export interface PrevDay { day?: string; retention: number; horizonHours?: number; final?: boolean; retByLag?: Record<string, number>;
+  retentionCI?: [number, number]; mix?: Record<string, number> }
+
+/**
+ * Retention re-weighted to another day's seller mix: each activity group's retention, weighted by that day's
+ * exit-dollar shares. Casual sellers retain far less than busy ones, so a day-on-day move can be a change in who
+ * sold rather than in how sellers behaved. Null unless both days have every group.
+ */
+export function mixStandardised(groups: { group: string; retention: number; exitUsd: number }[], mix?: Record<string, number>): number | null {
+  if (!mix || !groups.length) return null;
+  const keys = Object.keys(mix);
+  if (keys.length !== groups.length || !groups.every((g) => g.group in mix)) return null;
+  return groups.reduce((a, g) => a + mix[g.group] * g.retention, 0);
+}
+
+/** Half-width of a 95% interval on the difference of two days' retention, from each day's sampling interval. */
+export function diffHalfWidth(a?: [number, number] | null, b?: [number, number] | null): number | null {
+  if (!a || !b) return null;
+  return Math.sqrt(((a[1] - a[0]) / 2) ** 2 + ((b[1] - b[0]) / 2) ** 2);
+}
 
 /**
  * How a reading compares with the previous final day, like for like. A final day is compared at 24 hours. A
@@ -62,7 +81,11 @@ export function comparison(s: DaySnapshot, prev?: PrevDay | null): { delta: stri
   const frame = prevAt != null && sp && sp.day === prev?.day && h === 24
     ? ` Held to ${label}'s ${sp.pools} pools, it reads ${pct(sp.retention)}: ${move(sp.retention, prevAt)} on the same frame.`
     : "";
-  if (s.final) return { delta: prevAt != null ? ` That is ${move(r.retention, prevAt)} from the day before.${frame}` : "", caveat: "" };
+  const hw = h === 24 ? diffHalfWidth(r.retentionCI, prev?.retentionCI) : null;
+  const band = hw != null ? ` (±${(hw * 100).toFixed(1)} from sampling)` : "";
+  const std = h === 24 && prevAt != null ? mixStandardised(s.byActivity, prev?.mix) : null;
+  const mixLine = std != null ? ` With ${label}'s mix of casual and busy sellers, it reads ${pct(std)}: ${move(std, prevAt!)}.` : "";
+  if (s.final) return { delta: prevAt != null ? ` That is ${move(r.retention, prevAt)} from the day before${band}.${frame}${mixLine}` : "", caveat: "" };
   if (h === 24) return { delta: "", caveat: " Readings at 24 hours over part of a day's exits have run up to about 5 points above the final figure in replays of final days." };
   if (prevAt == null) return { delta: "", caveat: ` The 24-hour figure is usually higher than a ${h}-hour one.` };
   return {
@@ -130,7 +153,7 @@ export function writeNote(s: DaySnapshot, prev?: PrevDay | null): Note {
     ? `${s.tape.bots.toLocaleString("en")} automated wallets (bots, market makers: ${pastLine.toLocaleString("en")} past the tape line of 150 trades, the rest estimated from sampled sellers whose full history showed a bot's pace)`
     : `${s.tape.bots.toLocaleString("en")} automated wallets (bots, market makers)`;
   lines.push(`**Coverage.** ${botCount}, ${pct(botShare)} of exit dollars on the pool tape, are set aside. ` +
-    `${(s.sampling.followed + (s.sampling.bots ?? 0)).toLocaleString("en")} of ${s.sampling.sampled.toLocaleString("en")} sampled sellers have been followed through their full trade history (${(s.sampling.bots ?? 0).toLocaleString("en")} of them turned out to be automated too); the ${c.wallets.toLocaleString("en")} people with a long-tail exit that day are weighted to stand for ${Math.round(c.walletsWeighted).toLocaleString("en")} of the ${Math.max(0, s.tape.sellers - s.tape.bots).toLocaleString("en")} non-bot long-tail sellers estimated on the tape.` +
+    `${(s.sampling.followed + (s.sampling.bots ?? 0)).toLocaleString("en")} of ${s.sampling.sampled.toLocaleString("en")} sampled sellers have been followed ${s.final ? "through their full trade history" : "through their trades so far (the window is still open)"} (${(s.sampling.bots ?? 0).toLocaleString("en")} of them turned out to be automated too); the ${c.wallets.toLocaleString("en")} people with a long-tail exit that day are weighted to stand for ${Math.round(c.walletsWeighted).toLocaleString("en")} of the ${Math.max(0, s.tape.sellers - s.tape.bots).toLocaleString("en")} non-bot long-tail sellers estimated on the tape.` +
     (showDollars(s) ? "" : ` The dollar total is stated once ${pct(DOLLAR_HEADLINE_MIN_FOLLOW)} of sampled sellers are followed.`) +
     (s.verification?.checked ? ` ${s.verification.ok} of ${s.verification.checked} sampled sell and buy trades re-checked on Solana.` : ""));
   lines.push("");

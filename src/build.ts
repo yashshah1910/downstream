@@ -353,6 +353,8 @@ export function writeSnapshot(snap: DaySnapshot, fng?: [string, number, string][
     botRange: snap.sensitivity.botCutoffs.length
       ? [Math.min(...snap.sensitivity.botCutoffs.map((b) => b.retention)), Math.max(...snap.sensitivity.botCutoffs.map((b) => b.retention))] : null,
     verified: snap.verification ? [snap.verification.ok, snap.verification.checked] : null,
+    /** Exit-dollar share of each activity group, so the next day can be re-weighted to this day's seller mix. */
+    mix: Object.fromEntries(snap.byActivity.map((g) => [g.group, g.exitUsd / (snap.byActivity.reduce((a, x) => a + x.exitUsd, 0) || 1)])),
   };
   idx.days = [...idx.days.filter((d: any) => d.day !== snap.day), row].sort((a: any, b: any) => a.day.localeCompare(b.day));
   // The front page opens on the latest well-covered day read at 24 hours; failing that, the latest
