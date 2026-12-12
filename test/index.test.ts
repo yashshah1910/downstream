@@ -280,3 +280,14 @@ test("a sale split into a direct swap and SOL prices each lot on its share of th
   assert.equal(loss.lots, 0, "a 50% gain split over two lots is not a loss");
   assert.equal(win.lots, 2);
 });
+
+test("examined wallets that add nothing (bots, no exit) widen the bootstrap: the bot share is resampled too", () => {
+  const ws = Array.from({ length: 30 }, (_, i) => wallet(`v${i}`, 1, i % 2
+    ? [sw(0, "MEME1", SOL, 100), sw(600, SOL, "MEME2", 100)]
+    : [sw(0, "MEME1", SOL, 100)]));
+  const fixed = computeDayIndex(ws, { dayStart: D0, meta, bootstrap: 400 }).rates.retentionCI!;
+  const resampled = computeDayIndex(ws, { dayStart: D0, meta, bootstrap: 400, examined: [60] }).rates.retentionCI!;
+  assert.ok(resampled[1] - resampled[0] >= fixed[1] - fixed[0] - 1e-9, `${resampled} vs ${fixed}`);
+  const point = computeDayIndex(ws, { dayStart: D0, meta, bootstrap: 0, examined: [60] }).rates.retention;
+  close(point, 0.5); // the point estimate does not change
+});

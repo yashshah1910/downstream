@@ -239,7 +239,7 @@ export async function buildDay(db: Db, day: string, enrich = hasProKey(), verify
   let metaMap = tokenMetaMap(db);
   const meta = (a: string): TokenMeta | undefined => metaMap.get(a) ?? undefined;
   const d0 = dayStart(day);
-  const fifo = computeDayIndex(inputs, { dayStart: d0, meta, bootstrap: 500 });
+  const fifo = computeDayIndex(inputs, { dayStart: d0, meta, bootstrap: 500, examined: response.followed.map((f, i) => f + response.bots[i]) });
   const horizonSec = fifo.rates.horizonHours * 3600; // every variant is read at the headline's horizon
   const pr = computeDayIndex(inputs, { dayStart: d0, meta, method: "prorata", bootstrap: 0, horizonSec });
   const lifo = computeDayIndex(inputs, { dayStart: d0, meta, method: "lifo", bootstrap: 0, horizonSec });

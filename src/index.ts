@@ -35,6 +35,12 @@ export interface IndexOptions {
   bootstrap?: number;
   /** Force the headline horizon (seconds); by default the longest of 24h/12h/6h/1h observed for half the exit dollars. */
   horizonSec?: number;
+  /**
+   * Examined wallets per stratum (followed people plus followed bots). Those that add nothing to the ratio (bots,
+   * people with no long-tail exit) join the bootstrap as zero units, so each draw's share of them varies as it
+   * would in a new sample: the post-stratification weights are then effectively recomputed in every draw.
+   */
+  examined?: number[];
 }
 
 /** Candidate headline horizons, longest first. A provisional day reports the longest one it can support. */
@@ -217,8 +223,14 @@ export function computeDayIndex(wallets: WalletInput[], opts: IndexOptions): Day
   const seen = units.filter((u) => u.den > 0);
   const medianSeller = weightedMedian(seen.map((u) => u.ret / u.den), seen.map((u) => u.w));
   const B = opts.bootstrap ?? 500;
-  const redeployedCI = B > 0 ? bootstrapRatio(units.map((u) => ({ num: u.any, den: u.den, w: u.w, stratum: u.stratum })), B, 7) : null;
-  const retentionCI = B > 0 ? bootstrapRatio(units.map((u) => ({ num: u.ret, den: u.den, w: u.w, stratum: u.stratum })), B, 11) : null;
+  const zeros: { num: number; den: number; w: number; stratum: number }[] = [];
+  if (opts.examined) {
+    const have = new Map<number, number>();
+    for (const u of units) have.set(u.stratum, (have.get(u.stratum) ?? 0) + 1);
+    opts.examined.forEach((n, st) => { for (let k = have.get(st) ?? 0; k < n; k++) zeros.push({ num: 0, den: 0, w: 0, stratum: st }); });
+  }
+  const redeployedCI = B > 0 ? bootstrapRatio([...units.map((u) => ({ num: u.any, den: u.den, w: u.w, stratum: u.stratum })), ...zeros], B, 7) : null;
+  const retentionCI = B > 0 ? bootstrapRatio([...units.map((u) => ({ num: u.ret, den: u.den, w: u.w, stratum: u.stratum })), ...zeros], B, 11) : null;
 
   const byLag = [
     { within: "5m", s: 300 }, { within: "1h", s: 3600 }, { within: "6h", s: 6 * 3600 }, { within: "12h", s: 12 * 3600 }, { within: "24h", s: DAY },
