@@ -147,7 +147,9 @@ function renderLede() {
     ? `On ${dayLabel(DAY.day)}, non-bot sellers on ${onPools()} took ${fmtUsd(c.exitUsdWeighted)} out of long-tail tokens. ${within[0].toUpperCase() + within.slice(1)}, ${pct(r.retention)} of it was back in long-tail tokens; ${pct(r.byClass.longtail)} in a different one.`
     : `On ${dayLabel(DAY.day)}, ${pct(r.retention)} of the money non-bot sellers on ${onPools()} took out of long-tail tokens was back in long-tail tokens ${within}; ${pct(r.byClass.longtail)} in a different one.`;
   const cuts = (DAY.sensitivity?.botCutoffs ?? []).map((b) => b.retention);
-  const ci = r.retentionCI ? ` (95% interval ${pct(r.retentionCI[0])}–${pct(r.retentionCI[1])} from sampling${cuts.length > 1 ? `; ${pct(Math.min(...cuts))}–${pct(Math.max(...cuts))} across follow-up bot paces` : ""})` : "";
+  // The bot definition moves retention more than sampling does, so its range leads.
+  const pace = cuts.length > 1 ? `${pct(Math.min(...cuts))}–${pct(Math.max(...cuts))} depending on how many trades a day mark a wallet as a bot` : "";
+  const ci = r.retentionCI ? ` (${pace ? `${pace}; ` : ""}95% interval ${pct(r.retentionCI[0])}–${pct(r.retentionCI[1])} from sampling alone)` : "";
   const t = DAY.tape, smp = DAY.sampling;
   const examined = (smp?.followed ?? c.wallets) + (smp?.bots ?? 0);
   $("#lede-sub").textContent =

@@ -81,7 +81,9 @@ export function writeNote(s: DaySnapshot, prev?: PrevDay | null): Note {
   const cmp = comparison(s, prev);
   const horizonNote = s.final ? "" : ` (provisional: measured over exits followed for at least ${h === 1 ? "an hour" : `${h} hours`}, ${pct(r.horizonCoverage ?? 0)} of exit dollars; trades seen to ${seenTo ?? "now"} UTC.${cmp.caveat})`;
   const cuts = s.sensitivity.botCutoffs.map((b) => b.retention);
-  const ci = r.retentionCI ? ` (95% interval ${pct(r.retentionCI[0])}–${pct(r.retentionCI[1])} from sampling${cuts.length > 1 ? `; ${pct(Math.min(...cuts))}–${pct(Math.max(...cuts))} across follow-up bot paces` : ""})` : "";
+  // The bot definition moves retention more than sampling does, so its range leads.
+  const pace = cuts.length > 1 ? `${pct(Math.min(...cuts))}–${pct(Math.max(...cuts))} depending on how many trades a day mark a wallet as a bot` : "";
+  const ci = r.retentionCI ? ` (${pace ? `${pace}; ` : ""}95% interval ${pct(r.retentionCI[0])}–${pct(r.retentionCI[1])} from sampling alone)` : "";
   const delta = cmp.delta;
   const m = s.magnets[0], f = s.feeders[0], p = s.pairs[0];
   const [win, loss] = s.winnersLosers;
