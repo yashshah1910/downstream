@@ -98,7 +98,11 @@ export function writeNote(s: DaySnapshot, prev?: { retention: number; horizonHou
   if (r.medianSeller != null) lines.push(`- The typical seller: the median seller put ${pct(r.medianSeller)} of their own exits back into long-tail tokens ${within.toLowerCase()}.${r.medianSeller > r.retention + 0.05 ? " Retention above is per dollar, so sellers who cash out larger sums pull it down." : r.medianSeller < r.retention - 0.05 ? " Retention above is per dollar, so busy traders moving larger sums pull it up." : ""}`);
   if (stock) lines.push(`- Memecoins → tokenized stocks: ${pct(s.stocks.share, 2)} of exit money bought them, led by ${sym(stock.token)} (${est(stock.usd)}).`);
   lines.push("");
-  lines.push(`**Coverage.** ${s.tape.bots.toLocaleString("en")} automated wallets (bots, market makers), ${pct(botShare)} of exit dollars on the pool tape, are set aside. ` +
+  const pastLine = (s.tape.bands ?? []).filter((b) => b.from >= 150).reduce((a, b) => a + b.wallets, 0);
+  const botCount = pastLine && pastLine < s.tape.bots
+    ? `${s.tape.bots.toLocaleString("en")} automated wallets (bots, market makers: ${pastLine.toLocaleString("en")} past the tape line of 150 trades, the rest estimated from sampled sellers whose full history showed a bot's pace)`
+    : `${s.tape.bots.toLocaleString("en")} automated wallets (bots, market makers)`;
+  lines.push(`**Coverage.** ${botCount}, ${pct(botShare)} of exit dollars on the pool tape, are set aside. ` +
     `${(s.sampling.followed + (s.sampling.bots ?? 0)).toLocaleString("en")} of ${s.sampling.sampled.toLocaleString("en")} sampled sellers have been followed through their full trade history (${(s.sampling.bots ?? 0).toLocaleString("en")} of them turned out to be automated too); the ${c.wallets.toLocaleString("en")} people with a long-tail exit that day are weighted to stand for ${Math.round(c.walletsWeighted).toLocaleString("en")} of the ${Math.max(0, s.tape.sellers - s.tape.bots).toLocaleString("en")} non-bot long-tail sellers estimated on the tape.` +
     (showDollars(s) ? "" : ` The dollar total is stated once ${pct(DOLLAR_HEADLINE_MIN_FOLLOW)} of sampled sellers are followed.`) +
     (s.verification?.checked ? ` ${s.verification.ok} of ${s.verification.checked} sampled sell and buy trades re-checked on Solana.` : ""));
