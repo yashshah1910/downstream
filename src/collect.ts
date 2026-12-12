@@ -51,9 +51,14 @@ const num = (v: unknown): number | null => {
   return Number.isFinite(x) ? x : null;
 };
 
+/** Mints CoinGecko lists as stablecoins (beyond the built-in money list): CASH, EURC and the like. */
+export function stableMints(db: Db): Set<string> {
+  return new Set((db.prepare("SELECT address FROM tokens WHERE class='stable'").all() as any[]).map((r) => r.address));
+}
+
 /** A pool is worth polling only if at least one side is a destination (not just money moving between quotes). */
-export function isInteresting(base: string, quote: string): boolean {
-  const boring = (a: string) => Boolean(QUOTE[a] || LST[a]);
+export function isInteresting(base: string, quote: string, stable: Set<string> = new Set()): boolean {
+  const boring = (a: string) => Boolean(QUOTE[a] || LST[a] || stable.has(a));
   if (boring(base) && boring(quote)) return false;
   if ((MAJOR[base] && boring(quote)) || (MAJOR[quote] && boring(base))) return true; // majors are destinations too
   return true;
@@ -212,13 +217,14 @@ export async function cycle(db: Db, budgetSec: number, log: (s: string) => void)
   }
   const res: CycleResult = { polled: 0, inserted: 0, errors: 0 };
   const cutoff = started - 2 * UNIVERSE_TTL; // drop pools that fell out of the listings
+  const stable = stableMints(db);
   const concurrency = 1; // keyless: bounded by gtLimiter; pro: bounded by tapeLimiter (budget, not speed)
   while (now() - started < budgetSec) {
     const due = db.prepare(`SELECT address, dex, base_token, quote_token, range_to, first_seen, created_at FROM pools
       WHERE last_seen >= ? AND due_at <= ? ORDER BY due_at ASC, vol24_usd DESC LIMIT ?`).all(cutoff, now(), concurrency * 4) as any[];
-    const batch = due.filter((p) => isInteresting(p.base_token, p.quote_token)).slice(0, concurrency);
+    const batch = due.filter((p) => isInteresting(p.base_token, p.quote_token, stable)).slice(0, concurrency);
     // pools that are not interesting get pushed far out so they stop surfacing
-    for (const p of due) if (!isInteresting(p.base_token, p.quote_token))
+    for (const p of due) if (!isInteresting(p.base_token, p.quote_token, stable))
       db.prepare("UPDATE pools SET due_at=? WHERE address=?").run(now() + 86400, p.address);
     if (!batch.length) break;
     const results = await Promise.allSettled(batch.map((p) => (hasProKey() ? pollPoolRange(db, p, tapeLimiter, undefined, log) : pollPool(db, p)).catch((e) => {
@@ -246,7 +252,7 @@ export async function backfillDay(db: Db, day: string, log: (s: string) => void,
   const H = 3600, d0 = Math.floor(Date.parse(`${day}T00:00:00Z`) / 1000);
   const pools = (db.prepare(`SELECT address, dex, base_token, quote_token, first_seen, created_at FROM pools
     WHERE last_seen >= ? AND (created_at IS NULL OR created_at < ?)`).all(only ? 0 : now() - 2 * UNIVERSE_TTL, d0 + 86400) as any[])
-    .filter((p) => isInteresting(p.base_token, p.quote_token) && (!only || only.has(p.address)));
+    .filter(((stable) => (p: any) => isInteresting(p.base_token, p.quote_token, stable) && (!only || only.has(p.address)))(stableMints(db)));
   const limiter = new RateLimiter(config.followRpm);
   let total = 0, gaps = 0, i = 0;
   for (const p of pools) {
@@ -263,12 +269,15 @@ export async function backfillDay(db: Db, day: string, log: (s: string) => void,
   return total;
 }
 
-/** The pools that make up a day's frame: listed at any time during the day, or with tape trades that day. */
+/**
+ * The pools that make up a day's frame: in the busiest-pools listings over a span (first seen to last seen) that
+ * overlaps the day, or with tape trades that day. A pool that left the listings and came back counts for the gap too.
+ */
 export function dayPools(db: Db, day: string): { address: string; dex: string | null; created_at: number | null }[] {
   const d0 = Math.floor(Date.parse(`${day}T00:00:00Z`) / 1000);
   return (db.prepare(`SELECT address, dex, base_token, quote_token, created_at FROM pools
       WHERE (first_seen < ? AND last_seen >= ?) OR address IN (SELECT DISTINCT pool FROM trades WHERE source='pool' AND ts >= ? AND ts < ?)`)
-    .all(d0 + 86400, d0, d0, d0 + 86400) as any[]).filter((p) => isInteresting(p.base_token, p.quote_token));
+    .all(d0 + 86400, d0, d0, d0 + 86400) as any[]).filter(((stable) => (p: any) => isInteresting(p.base_token, p.quote_token, stable))(stableMints(db)));
 }
 
 /** Pool-hours of a day's frame (from each pool's creation hour) and which of them a fetch has read to the end. */

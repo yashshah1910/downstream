@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { openDb } from "../src/db.ts";
 import { api } from "../src/onchain.ts";
-import { dayHours, fetchHours, fetchRange, pollPoolRange, settleDay } from "../src/collect.ts";
+import { dayHours, fetchHours, fetchRange, isInteresting, pollPoolRange, settleDay } from "../src/collect.ts";
 import { RateLimiter } from "../src/http.ts";
 
 const H = 3600, T0 = 1_796_860_800; // 10 Dec 2026 00:00 UTC
@@ -113,4 +113,11 @@ test("settleDay reads only the pool-hours not yet read to the end", async () => 
   assert.equal(r.hours, 2);
   assert.deepEqual(calls, ["07:00-", "22:00-"], "one call per unread hour, nothing else");
   assert.equal(dayHours(db, day).filter((x) => !x.verified).length, 0);
+});
+
+test("pools of two stablecoins are not polled, even when only CoinGecko's list marks one as stable", () => {
+  const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+  assert.equal(isInteresting("EURCmint", USDC), true);
+  assert.equal(isInteresting("EURCmint", USDC, new Set(["EURCmint"])), false);
+  assert.equal(isInteresting("MEMEpump", USDC, new Set(["EURCmint"])), true);
 });
