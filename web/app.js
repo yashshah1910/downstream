@@ -42,10 +42,16 @@ const holesNote = () => {
   const pools = new Set(h.map((x) => x.pool)).size;
   return ` On ${pools} busy pool${pools === 1 ? "" : "s"} the tape starts late or pauses for 45+ minutes (listed in the JSON as source.holes); sellers in those stretches are missing.`;
 };
+/** How complete the tape is: pool-hours read end to end, and followed sellers' trades found on it. */
+const completenessNote = () => {
+  const c = DAY.source?.completeness;
+  if (!c?.hours) return "";
+  return ` Tape check: ${c.hoursRead.toLocaleString("en-US")} of ${c.hours.toLocaleString("en-US")} pool-hours read end to end${c.followedTrades ? `; of followed sellers' $25+ trades in these pools, found through their own wallet histories, ${pct(c.onTape / c.followedTrades, 1)} (${pct(c.usdOnTape, 1)} of the dollars) are on the tape` : ""}.`;
+};
 const sourceNote = () => {
   const src = DAY.source, d0 = DAY.dayStart;
   if (!src) return "";
-  if (!DAY.backfill) return holesNote();
+  if (!DAY.backfill) return holesNote() + completenessNote();
   const at = new Date(src.liveFrom * 1000).toISOString();
   const when = `${dayLabel(at.slice(0, 10))} at ${at.slice(11, 16)} UTC`;
   const hp = (src.hourlyPools ?? []).filter((n) => n > 0);
@@ -53,7 +59,7 @@ const sourceNote = () => {
   const capped = src.capped?.length ? ` ${src.capped.length} pool-hours were too busy to fetch in full and are incomplete.` : "";
   return (src.liveFrom >= d0 + 86400
     ? ` This day was backfilled after the fact from the ${src.pools} pools${perHour} that traded it among those still monitored when it was backfilled (live collection began ${when}); pools that had died by then are missing.`
-    : ` Live collection began ${when}; the hours before that were backfilled from the pools still monitored at backfill time, so short-lived pools are under-counted. In all, ${src.pools} pools appear on the day's tape${perHour}.`) + capped + holesNote();
+    : ` Live collection began ${when}; the hours before that were backfilled from the pools still monitored at backfill time, so short-lived pools are under-counted. In all, ${src.pools} pools appear on the day's tape${perHour}.`) + capped + holesNote() + completenessNote();
 };
 /** Who the headline is about: sellers found on the monitored pools (their exits count in any pool). */
 const onPools = () => (DAY.source?.pools ? `Solana's ${DAY.source.pools} busiest long-tail pools` : "Solana's busiest long-tail pools");

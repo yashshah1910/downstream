@@ -12,6 +12,7 @@ import type { Swap } from "./attribution.ts";
 import { api, pro } from "./onchain.ts";
 import { refreshTokenizedAssets } from "./rwa.ts";
 import { verifyEvidence } from "./verify.ts";
+import { dayHours, dayPools } from "./collect.ts";
 import { classify, LST, MAJOR, QUOTE, type TokenMeta } from "./tokens.ts";
 
 export const OUT = resolve(ROOT, "web/data");
@@ -192,11 +193,39 @@ export interface DaySnapshot extends DayIndex {
   /** pools: distinct pools on the day's tape; hourlyPools: per UTC hour; capped: pool-hours a backfill could not finish. */
   source: { pools: number; liveFrom: number; hourlyPools: number[]; capped: { pool: string; from: number; rows: number }[];
     /** Busy pools whose tape starts late or pauses 45+ minutes (see tapeHoles). */
-    holes?: { pool: string; from: number; to: number; kind: "late" | "gap" }[] };
+    holes?: { pool: string; from: number; to: number; kind: "late" | "gap" }[];
+    /** How complete the tape is: pool-hours read to the end, and followed sellers' trades found on it (tapeCompleteness). */
+    completeness?: TapeCompleteness };
   inProgress: boolean;
   /** Median time (unix s) up to which followed wallets' trades are known; on a provisional day, numbers hold "so far". */
   observedThrough: number | null;
 }
+
+export interface TapeCompleteness { hoursRead: number; hours: number; followedTrades: number; onTape: number; usdOnTape: number }
+
+/**
+ * Two measures of whether the day's tape is complete. (1) Of the pool-hours in the day's frame, how many a fetch
+ * read to the end (tape_verified). (2) An independent check: of the $25+ trades that followed (non-bot) sellers
+ * made that day in the frame's pools, found through their own wallet histories, the share also on the pool tape,
+ * by count and by dollars. A trade a wallet history shows but the tape lacks is a trade the tape missed.
+ */
+export function tapeCompleteness(db: Db, day: string): TapeCompleteness {
+  const d0 = dayStart(day), d1 = d0 + DAY;
+  const hrs = dayHours(db, day);
+  const created = new Map(dayPools(db, day).map((p) => [p.address, p.created_at ?? 0]));
+  const q = db.prepare("SELECT pool, source, usd, ts FROM trades WHERE wallet=? AND ts>=? AND ts<? AND anomalous=0 AND usd>=?");
+  let followedTrades = 0, onTape = 0, usdAll = 0, usdOn = 0;
+  for (const { wallet } of db.prepare("SELECT wallet FROM follows WHERE day=? AND status<>'bot'").all(day) as any[]) {
+    for (const t of q.all(wallet, d0, d1, MIN_TAPE_CHECK_USD) as any[]) {
+      if (!created.has(t.pool) || t.ts < (created.get(t.pool) as number)) continue;
+      followedTrades++; usdAll += t.usd;
+      if (t.source === "pool") { onTape++; usdOn += t.usd; }
+    }
+  }
+  return { hoursRead: hrs.filter((h) => h.verified).length, hours: hrs.length, followedTrades, onTape, usdOnTape: usdAll ? usdOn / usdAll : 1 };
+}
+/** A little above the tape's $25 floor, so trades CoinGecko values slightly differently by endpoint are not counted as misses. */
+const MIN_TAPE_CHECK_USD = 26.25;
 
 export async function buildDay(db: Db, day: string, enrich = hasProKey(), verify = true): Promise<DaySnapshot | null> {
   const { inputs, bots, tape, response } = walletInputs(db, day);
@@ -266,7 +295,7 @@ export async function buildDay(db: Db, day: string, enrich = hasProKey(), verify
     verification,
     backfill: firstTape > dayStart(day) + 3600,
     /** Where the tape came from: live polling began at liveFrom; anything earlier was backfilled. */
-    source: { pools: tapePools, liveFrom: firstTape, hourlyPools, capped, holes: tapeHoles(db, day) },
+    source: { pools: tapePools, liveFrom: firstTape, hourlyPools, capped, holes: tapeHoles(db, day), completeness: tapeCompleteness(db, day) },
     /** Built before the day ended: the tape itself is still growing. */
     inProgress: Date.now() / 1000 < dayStart(day) + DAY,
     observedThrough: inputs.length ? [...inputs.map((w) => w.observedUntil)].sort((a, b) => a - b)[Math.floor(inputs.length / 2)] : null,
