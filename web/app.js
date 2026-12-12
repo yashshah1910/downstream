@@ -435,6 +435,7 @@ function renderMethod() {
     <tr><td>Retention with a 6-hour window</td><td>${pend("6h", s.window6h)}</td></tr>
     <tr><td>Retention with a 24-hour window${(DAY.rates.horizonHours ?? 24) === 24 ? " (headline)" : ` (${pct(DAY.rates.byLag.find((l) => l.within === "24h")?.coverage ?? 0)} of exit dollars followed that long so far)`}</td><td>${pend("24h", s.window24h)}</td></tr>
     <tr><td>Retention matching sales to buys newest-first (LIFO) instead of oldest-first</td><td>${s.lifoRetention != null ? pct(s.lifoRetention) + (DAY.final ? "" : ` (same exits, same ${DAY.rates.horizonHours ?? 24}-hour horizon)`) : "–"}</td></tr>
+    ${s.samePools ? `<tr><td>Retention counting only sellers on ${dayLabel(s.samePools.day)}'s ${s.samePools.pools} tape pools (holds the frame fixed for the day-on-day comparison)</td><td>${pct(s.samePools.retention)} (${s.samePools.wallets} wallets)</td></tr>` : ""}
     ${(s.botCutoffs ?? []).map((b) => `<tr><td>Retention counting followed wallets trading ${b.perDay}+ times a day as bots${b.headline ? " (headline)" : " (the tape line stays at 150)"}</td><td>${pct(b.retention)} (${b.wallets} wallets)</td></tr>`).join("")}
     <tr><td>95% bootstrap interval over wallets, resampled within each sampling group</td><td>${DAY.rates.retentionCI ? `${pct(DAY.rates.retentionCI[0])}–${pct(DAY.rates.retentionCI[1])}` : "–"}</td></tr></table>
     ${bandTable()}

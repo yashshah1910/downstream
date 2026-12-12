@@ -7,7 +7,7 @@ import { ROOT, hasProKey, config } from "./config.ts";
 import { computeDayIndex, type DayIndex, type WalletInput } from "./index.ts";
 import { botTradeCount, MIN_BOT_TRADE_USD, tapeBots, tapeSellers, tokenMetaMap } from "./follow.ts";
 import { isSampled, stratumOf, STRATA } from "./sample.ts";
-import { DAY, dayStart } from "./days.ts";
+import { addDays, DAY, dayStart } from "./days.ts";
 import type { Swap } from "./attribution.ts";
 import { api, pro } from "./onchain.ts";
 import { refreshTokenizedAssets } from "./rwa.ts";
@@ -182,6 +182,11 @@ export interface DaySnapshot extends DayIndex {
     /** Retention when buys spend the newest proceeds first; with FIFO it brackets the day-edge effect. */
     lifoRetention: number;
     retentionRange: [number, number];
+    /**
+     * The day restricted to sellers on the previous day's pools, at the headline's horizon: how much of a
+     * day-on-day change survives when the frame is held fixed. Null when the previous day has no tape.
+     */
+    samePools?: { day: string; pools: number; wallets: number; retention: number } | null;
     /** Retention with other bot paces (trades a day); the headline uses BOT_TRADES_PER_DAY. */
     botCutoffs: { perDay: number; wallets: number; retention: number; headline: boolean }[];
   };
@@ -243,6 +248,19 @@ export async function buildDay(db: Db, day: string, enrich = hasProKey(), verify
       : computeDayIndex(walletInputs(db, day, perDay).inputs, { dayStart: d0, meta, bootstrap: 0, horizonSec });
     return { perDay, wallets: r.coverage.wallets, retention: r.rates.retention, headline: perDay === BOT_TRADES_PER_DAY };
   });
+  // Frame check: only sellers who sold on one of the previous day's tape pools.
+  const prevDay = addDays(day, -1), p0 = dayStart(prevDay);
+  const prevPools = new Set((db.prepare("SELECT DISTINCT pool FROM trades WHERE source='pool' AND ts >= ? AND ts < ?").all(p0, p0 + DAY) as any[]).map((r) => r.pool));
+  let samePools: DaySnapshot["sensitivity"]["samePools"] = null;
+  if (prevPools.size) {
+    const onPrev = new Set((db.prepare("SELECT DISTINCT wallet, pool FROM trades WHERE source='pool' AND kind='sell' AND ts >= ? AND ts < ?").all(d0, d0 + DAY) as any[])
+      .filter((r) => prevPools.has(r.pool)).map((r) => r.wallet));
+    const sub = inputs.filter((w) => onPrev.has(w.wallet));
+    if (sub.length >= 20) {
+      const r = computeDayIndex(sub, { dayStart: d0, meta, bootstrap: 0, horizonSec });
+      samePools = { day: prevDay, pools: prevPools.size, wallets: r.coverage.wallets, retention: r.rates.retention };
+    }
+  }
   const sum = (a: number[]) => a.reduce((x, y) => x + y, 0);
   const sampledN = sum(response.sampled), followedN = sum(response.followed), botsN = sum(response.bots);
 
@@ -290,6 +308,7 @@ export async function buildDay(db: Db, day: string, enrich = hasProKey(), verify
       lifoRetention: lifo.rates.retention,
       retentionRange: [Math.min(fifo.rates.retention, lifo.rates.retention), Math.max(fifo.rates.retention, lifo.rates.retention)],
       botCutoffs,
+      samePools,
     },
     tokens,
     verification,

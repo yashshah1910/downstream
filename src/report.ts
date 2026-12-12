@@ -58,7 +58,11 @@ export function comparison(s: DaySnapshot, prev?: PrevDay | null): { delta: stri
   const prevAt = prev && prev.final !== false ? (h === 24 ? prev.retention : prev.retByLag?.[`${h}h`]) : undefined;
   const label = prev?.day ? dayLabel(prev.day).replace(/ \d{4}$/, "") : "the day before";
   const move = (a: number, b: number) => Math.abs(a - b) < 0.005 ? "unchanged" : `${a > b ? "up" : "down"} ${Math.abs((a - b) * 100).toFixed(1)} points`;
-  if (s.final) return { delta: prevAt != null ? ` That is ${move(r.retention, prevAt)} from the day before.` : "", caveat: "" };
+  const sp = s.sensitivity.samePools;
+  const frame = prevAt != null && sp && sp.day === prev?.day && h === 24
+    ? ` Held to ${label}'s ${sp.pools} pools, it reads ${pct(sp.retention)}: ${move(sp.retention, prevAt)} on the same frame.`
+    : "";
+  if (s.final) return { delta: prevAt != null ? ` That is ${move(r.retention, prevAt)} from the day before.${frame}` : "", caveat: "" };
   if (h === 24) return { delta: "", caveat: " Readings at 24 hours over part of a day's exits have run up to about 5 points above the final figure in replays of final days." };
   if (prevAt == null) return { delta: "", caveat: ` The 24-hour figure is usually higher than a ${h}-hour one.` };
   return {
