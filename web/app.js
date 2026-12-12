@@ -161,7 +161,13 @@ function renderLede() {
   const t = DAY.tape, smp = DAY.sampling;
   const examined = (smp?.followed ?? c.wallets) + (smp?.bots ?? 0);
   $("#lede-sub").textContent =
-    `Retention${ci}: ${pct(r.byClass.longtail)} into other long-tail tokens and ${pct(r.byClass.same)} back into the token just sold. ${pct(r.redeployed)} bought some token, including ${pct(r.byClass.major)} majors and ${pct(r.byClass.stock, 1)} tokenized stocks; ${r.inTransit > 0.005 ? ((r.horizonHours ?? 24) < 24 ? `${pct(r.inTransit)} was still in the pool's quote asset (a non-money quote such as WBTC or a tokenized stock), not yet moved on, and ` : `${pct(r.inTransit)} stayed parked in the pool's quote asset (a non-money quote such as WBTC or a tokenized stock) with no onward trade CoinGecko indexed, and `) : ""}${pct(r.notRedeployed)} was not redeployed onchain ${within}. Median reload: ${mins(DAY.reload.medianMinutes)}${(r.horizonHours ?? 24) < 24 ? ` (among reloads ${within})` : ""}.`;
+    `The other ${pct(r.byClass.same)} went back into the token just sold. ${pct(r.notRedeployed)} was not redeployed onchain ${within}. Median reload: ${mins(DAY.reload.medianMinutes)}${(r.horizonHours ?? 24) < 24 ? ` (among reloads ${within})` : ""}.`;
+  // The caveats sit behind one line; a provisional day says so without opening it.
+  const band = cuts.length > 1 ? `${pct(Math.min(...cuts))}–${pct(Math.max(...cuts))} across bot definitions` : "";
+  const samp = r.retentionCI ? `${pct(r.retentionCI[0])}–${pct(r.retentionCI[1])} from sampling` : "";
+  $("#sure-sum").textContent = `${DAY.final ? "" : "Provisional. "}How sure: ${[band, samp].filter(Boolean).join("; ") || "see the method"}`;
+  $("#sure-body").textContent =
+    `Retention${ci}. ${pct(r.redeployed)} bought some token, including ${pct(r.byClass.major)} majors and ${pct(r.byClass.stock, 1)} tokenized stocks${r.inTransit > 0.005 ? ((r.horizonHours ?? 24) < 24 ? `; ${pct(r.inTransit)} was still in the pool's quote asset (a non-money quote such as WBTC or a tokenized stock), not yet moved on` : `; ${pct(r.inTransit)} stayed parked in the pool's quote asset (a non-money quote such as WBTC or a tokenized stock) with no onward trade CoinGecko indexed`) : ""}.`;
   $("#lede-meta").textContent =
     `Bots and market makers, ${pct(t.exitUsd ? t.botExitUsd / t.exitUsd : 0)} of exit dollars on the tape, are set aside. ` +
     `${examined.toLocaleString()}${smp?.sampled ? ` of ${smp.sampled.toLocaleString()}` : ""} sampled sellers examined (${(smp?.followed ?? c.wallets).toLocaleString()} people followed, ${c.wallets.toLocaleString()} of them with a long-tail exit that day; ${(smp?.bots ?? 0).toLocaleString()} found to be bots).` +
