@@ -1,8 +1,12 @@
 Where did Solana's exit money go on 9 Dec 2026?
 
-Non-bot sellers on Solana's 64 busiest long-tail pools took $15.2M out of long-tail tokens. Within 24 hours, 77% was back in long-tail tokens. Depending on the follow-up bot pace, 72%–80%.
+Non-bot sellers on Solana's 64 busiest long-tail pools took $15.2M out of long-tail tokens. Within 24 hours, 77% was back in long-tail tokens.
 
 We followed the wallets. 🧵
+
+---
+
+Bots and market makers, 96% of exit dollars on the pool tape, are set aside. Depending on how many trades a day mark a wallet as one, the figure is 72%–80%.
 
 ---
 
