@@ -140,7 +140,7 @@ function renderLede() {
     `${examined.toLocaleString()}${smp?.sampled ? ` of ${smp.sampled.toLocaleString()}` : ""} sampled sellers examined (${(smp?.followed ?? c.wallets).toLocaleString()} people followed, ${c.wallets.toLocaleString()} of them with a long-tail exit that day; ${(smp?.bots ?? 0).toLocaleString()} found to be bots).` +
     sourceNote() +
     (showDollars() ? "" : " Dollar figures are estimates (marked ~) until 90% are examined.") +
-    (DAY.final ? "" : ` Provisional: measured over exits followed for at least ${(r.horizonHours ?? 24) === 1 ? "an hour" : `${r.horizonHours ?? 24} hours`} (${pct(r.horizonCoverage ?? 0)} of exit dollars), trades seen to ${seenTo ?? "now"} UTC. The 24-hour figure comes when the window closes.`);
+    (DAY.final ? "" : ` Provisional: measured over exits followed for at least ${(r.horizonHours ?? 24) === 1 ? "an hour" : `${r.horizonHours ?? 24} hours`} (${pct(r.horizonCoverage ?? 0)} of exit dollars), trades seen to ${seenTo ?? "now"} UTC. The 24-hour figure comes when the window closes; replays of final days put readings this early up to about 5 points above it.`);
   const v = DAY.verification;
   $("#verified").innerHTML = v && v.checked
     ? `<a href="#method">${v.ok} of ${v.checked} sampled trade pairs confirmed onchain</a>`

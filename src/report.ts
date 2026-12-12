@@ -52,7 +52,7 @@ export function writeNote(s: DaySnapshot, prev?: { retention: number; horizonHou
   const seenTo = s.observedThrough ? `${dayLabel(new Date(s.observedThrough * 1000).toISOString().slice(0, 10)).replace(/ \d{4}$/, "")} ${new Date(s.observedThrough * 1000).toISOString().slice(11, 16)}` : null;
   const h = r.horizonHours ?? 24;
   const within = h === 24 ? "Within 24 hours" : h === 1 ? "Within an hour" : `Within ${h} hours`;
-  const horizonNote = s.final ? "" : ` (provisional: measured over exits followed for at least ${h === 1 ? "an hour" : `${h} hours`}, ${pct(r.horizonCoverage ?? 0)} of exit dollars; trades seen to ${seenTo ?? "now"} UTC)`;
+  const horizonNote = s.final ? "" : ` (provisional: measured over exits followed for at least ${h === 1 ? "an hour" : `${h} hours`}, ${pct(r.horizonCoverage ?? 0)} of exit dollars; trades seen to ${seenTo ?? "now"} UTC. Readings this early have run up to about 5 points above the final figure)`;
   const cuts = s.sensitivity.botCutoffs.map((b) => b.retention);
   const ci = r.retentionCI ? ` (95% interval ${pct(r.retentionCI[0])}–${pct(r.retentionCI[1])} from sampling${cuts.length > 1 ? `; ${pct(Math.min(...cuts))}–${pct(Math.max(...cuts))} across follow-up bot paces` : ""})` : "";
   if (prev && (prev.horizonHours ?? 24) !== (r.horizonHours ?? 24)) prev = null; // never compare across horizons
