@@ -14,6 +14,13 @@ Every day it publishes one number you can quote, **trenches retention**: the sha
 
 Narrative trackers infer rotation from market-cap shares. Downstream watches it happen, wallet by wallet, across every long-tail token at once. It is not a single-token tracer.
 
+**Who it is for, and what they decide with it**
+
+- **Launchpad teams** read the switching matrix: how much of the money leaving their tokens stays on their launchpad, and which launchpad it leaks to.
+- **Token teams and communities** open their token's page: where their sellers went, and whether a single rival token is draining them.
+- **Traders** watch the magnets and the reload time: which token is absorbing other tokens' exit money today, and how fast money that leaves comes back.
+- **Researchers and writers** quote the daily number with its interval, and post the daily note or the ready-made X thread. Every flow links a real sale and purchase.
+
 ![Today: the headline sentence and the river from launchpads to destinations](docs/screenshots/today.png)
 
 | Flows with Solscan evidence | Launchpad switching, winners vs losers, stocks | Dark theme |
