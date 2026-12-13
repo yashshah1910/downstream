@@ -87,8 +87,10 @@ export interface TokenMeta {
   isMajor?: boolean;
 }
 
-// xStocks (Backed) symbols end in "x" (NVDAx, TSLAx, SPYx); Ondo Global Markets end in "on".
-const STOCK_NAME = /\b(xstock|tokenized stock|backed|ondo global markets)\b/i;
+// Issuers put their name on every mint: "NVIDIA xStock" (Backed), "Anthropic - Backpack Securities", "… PreStocks",
+// "… Ondo Global Markets". CoinGecko's categories miss some newly listed ones (Backpack's ANT, MU, MSFT on 11 Dec).
+// A launchpad mint (…pump, …bonk) is never a stock, whatever it calls itself.
+const STOCK_NAME = /\b(xstock|tokenized stock|backed|ondo global markets|backpack securities|prestocks?)\b/i;
 
 export function classify(addr: string, meta?: TokenMeta): TokenClass {
   if (QUOTE[addr]) return "quote";
@@ -96,7 +98,7 @@ export function classify(addr: string, meta?: TokenMeta): TokenClass {
   if (LST[addr]) return "lst";
   if (MAJOR[addr] || meta?.isMajor) return "major";
   if (meta?.isStock) return "stock";
-  if (meta?.name && STOCK_NAME.test(meta.name)) return "stock";
+  if (meta?.name && STOCK_NAME.test(meta.name) && !launchpadFromMint(addr)) return "stock";
   // Pool FDV never makes a major: it is cheap to inflate on a thin float (one "UNITED GOLD RESERVE"
   // pump.fun mint showed $1.2B), and it moves after the fact, which would reclassify past days.
   return "longtail";
