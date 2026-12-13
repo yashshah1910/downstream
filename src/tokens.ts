@@ -89,8 +89,10 @@ export interface TokenMeta {
 
 // Issuers put their name on every mint: "NVIDIA xStock" (Backed), "Anthropic - Backpack Securities", "… PreStocks",
 // "… Ondo Global Markets". CoinGecko's categories miss some newly listed ones (Backpack's ANT, MU, MSFT on 11 Dec).
-// A launchpad mint (…pump, …bonk) is never a stock, whatever it calls itself.
-const STOCK_NAME = /\b(xstock|tokenized stock|backed|ondo global markets|backpack securities|prestocks?)\b/i;
+// The issuer must close the name in its own format ("X xStock", "X - Backpack Securities", "X (Backpack Securities)",
+// "X PreStocks"), so "Gold Backed Token" or "xStock killer" do not qualify. A launchpad mint (…pump, …bonk) is
+// never a stock, whatever it calls itself. Names are self-declared: a non-launchpad copycat could still pass.
+const STOCK_NAME = /(\sxstock|\s(-\s|\()backpack securities\)?|\sprestocks?|\bondo global markets\)?|\btokenized stock)$/i;
 
 export function classify(addr: string, meta?: TokenMeta): TokenClass {
   if (QUOTE[addr]) return "quote";

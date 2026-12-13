@@ -7,7 +7,7 @@ Every day it publishes one number you can quote, **trenches retention**: the sha
 - **Magnets and feeders.** The tokens that pull in other tokens' exit money, and the tokens being sold.
 - **Top flows.** Each flow between two tokens comes with a real sell and buy pair you can open on Solscan.
 - **Launchpad switching matrix.** pump.fun, bonk.fun, Bags, Meteora DBC, LaunchLab and others.
-- **Memes into tokenized stocks.** Tokenized stocks are identified from CoinGecko's own categories.
+- **Memes into tokenized stocks.** Tokenized stocks are identified from CoinGecko's own categories, and from the issuer's name on the mint for newer listings the categories have not picked up yet.
 - **Winners vs losers.** Whether sellers at a profit and sellers at a loss behave differently.
 - **A page per token.** "Where did this token's sellers go?"
 - **Your flow.** Your wallet's last 7 days, against the crowd.

@@ -16,6 +16,10 @@ test("issuer names make tokenized stocks, except on launchpad mints", () => {
   assert.equal(classify("ANTBTZQ1EUuTxUs3tfeampxdqTWPHmwyJmcWj4xoAyNe", { symbol: "ANT", name: "Anthropic - Backpack Securities" }), "stock");
   assert.equal(classify("AMD8XwJXgQ9WV45Wyj9yFLejxzf2J6VM1PJY8bJEjeES", { symbol: "AMD", name: "Advanced Micro Devices (Backpack Securities)" }), "stock");
   assert.equal(classify("Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh", { symbol: "NVDAx", name: "NVIDIA xStock" }), "stock");
+  assert.equal(classify("SPCXabc111111111111111111111111111111111111", { symbol: "SPACEX", name: "SpaceX PreStocks" }), "stock");
+  // The issuer's name must close the token name: these are not issuer names.
+  assert.equal(classify("GoLDabc111111111111111111111111111111111111", { symbol: "GBT", name: "Gold Backed Token" }), "longtail");
+  assert.equal(classify("KiLLabc111111111111111111111111111111111111", { symbol: "XK", name: "xStock killer" }), "longtail");
   // A pump.fun copycat borrowing the issuer's name stays a memecoin.
   assert.equal(classify("9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFinpump", { symbol: "ANT", name: "Anthropic - Backpack Securities" }), "longtail");
 });
