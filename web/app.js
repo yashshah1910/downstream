@@ -61,7 +61,6 @@ const sourceNote = () => {
     ? ` This day was backfilled after the fact from the ${src.pools} pools${perHour} that traded it among those still monitored when it was backfilled (live collection began ${when}); pools that had died by then are missing.`
     : ` Live collection began ${when}; the hours before that were backfilled from the pools still monitored at backfill time, so short-lived pools are under-counted. In all, ${src.pools} pools with a long-tail side appear on the day's tape${perHour}.`) + capped + holesNote() + completenessNote();
 };
-/** The same comparison as the daily note (src/report.ts, comparison): a provisional day against the previous final day at the same window. */
 // Retention re-weighted to the previous final day's seller mix (same as mixStandardised in src/report.ts).
 const mixRow = () => {
   const prev = IDX.days.filter((d) => d.day < DAY.day && d.final && d.wallets >= 20).at(-1);
@@ -69,6 +68,24 @@ const mixRow = () => {
   if (!prev?.mix || (DAY.rates.horizonHours ?? 24) !== 24 || g.length !== Object.keys(prev.mix).length || !g.every((x) => x.group in prev.mix)) return "";
   const std = g.reduce((a, x) => a + prev.mix[x.group] * x.retention, 0);
   return `<tr><td>Retention re-weighted to ${dayLabel(prev.day)}'s mix of casual and busy sellers (separates a change in who sold from a change in behaviour; ${dayLabel(prev.day)} read ${pct(prev.retention)})</td><td>${pct(std)}</td></tr>`;
+};
+/** A final day against the previous final day, in the daily note's words (src/report.ts, comparison): the raw change
+ * with a sampling interval on the difference, on the previous day's pools, and re-weighted to its seller mix. */
+const dayChange = () => {
+  const prev = IDX.days.filter((d) => d.day < DAY.day && d.final && d.wallets >= 20).at(-1);
+  const r = DAY.rates;
+  if (!DAY.final || !prev || (r.horizonHours ?? 24) !== 24) return null;
+  const label = dayLabel(prev.day).replace(/ \d{4}$/, "");
+  const move = (a, b) => Math.abs(a - b) < 0.005 ? "unchanged" : `${a > b ? "up" : "down"} ${Math.abs((a - b) * 100).toFixed(1)} points`;
+  const half = (ci) => ci ? (ci[1] - ci[0]) / 2 : null;
+  const hw = half(r.retentionCI) != null && half(prev.retentionCI) != null ? Math.hypot(half(r.retentionCI), half(prev.retentionCI)) : null;
+  const short = `${move(r.retention, prev.retention)[0].toUpperCase()}${move(r.retention, prev.retention).slice(1)} from ${label}${hw != null ? ` (±${(hw * 100).toFixed(1)} from sampling)` : ""}.`;
+  const sp = DAY.sensitivity?.samePools;
+  const frame = sp && sp.day === prev.day ? ` On ${label}'s ${sp.pools} pools it reads ${pct(sp.retention)}, ${move(sp.retention, prev.retention)}.` : "";
+  const g = DAY.byActivity ?? [];
+  const std = prev.mix && g.length === Object.keys(prev.mix).length && g.every((x) => x.group in prev.mix) ? g.reduce((a, x) => a + prev.mix[x.group] * x.retention, 0) : null;
+  const mix = std != null ? ` With ${label}'s mix of casual and busy sellers, ${pct(std)}, ${move(std, prev.retention)}.` : "";
+  return { short, long: `${short}${frame}${mix}` };
 };
 const provisionalCaveat = () => {
   const h = DAY.rates.horizonHours ?? 24;
@@ -161,13 +178,13 @@ function renderLede() {
   const t = DAY.tape, smp = DAY.sampling;
   const examined = (smp?.followed ?? c.wallets) + (smp?.bots ?? 0);
   $("#lede-sub").textContent =
-    `The other ${pct(r.byClass.same)} went back into the token just sold. ${pct(r.notRedeployed)} was not redeployed onchain ${within}. Median reload: ${mins(DAY.reload.medianMinutes)}${(r.horizonHours ?? 24) < 24 ? ` (among reloads ${within})` : ""}.`;
+    `The other ${pct(r.byClass.same)} went back into the token just sold. ${pct(r.notRedeployed)} was not redeployed onchain ${within}. Median reload: ${mins(DAY.reload.medianMinutes)}${(r.horizonHours ?? 24) < 24 ? ` (among reloads ${within})` : ""}.${dayChange() ? ` ${dayChange().short}` : ""}`;
   // The caveats sit behind one line; a provisional day says so without opening it.
   const band = cuts.length > 1 ? `${pct(Math.min(...cuts))}–${pct(Math.max(...cuts))} across bot definitions` : "";
   const samp = r.retentionCI ? `${pct(r.retentionCI[0])}–${pct(r.retentionCI[1])} from sampling` : "";
   $("#sure-sum").textContent = `${DAY.final ? "" : "Provisional. "}How sure: ${[band, samp].filter(Boolean).join("; ") || "see the method"}`;
   $("#sure-body").textContent =
-    `Retention${ci}. ${pct(r.redeployed)} bought some token, including ${pct(r.byClass.major)} majors and ${pct(r.byClass.stock, 1)} tokenized stocks${r.inTransit > 0.005 ? ((r.horizonHours ?? 24) < 24 ? `; ${pct(r.inTransit)} was still in the pool's quote asset (a non-money quote such as WBTC or a tokenized stock), not yet moved on` : `; ${pct(r.inTransit)} stayed parked in the pool's quote asset (a non-money quote such as WBTC or a tokenized stock) with no onward trade CoinGecko indexed`) : ""}.`;
+    `Retention${ci}. ${pct(r.redeployed)} bought some token, including ${pct(r.byClass.major)} majors and ${pct(r.byClass.stock, 1)} tokenized stocks${r.inTransit > 0.005 ? ((r.horizonHours ?? 24) < 24 ? `; ${pct(r.inTransit)} was still in the pool's quote asset (a non-money quote such as WBTC or a tokenized stock), not yet moved on` : `; ${pct(r.inTransit)} stayed parked in the pool's quote asset (a non-money quote such as WBTC or a tokenized stock) with no onward trade CoinGecko indexed`) : ""}.${dayChange() ? ` ${dayChange().long}` : ""}`;
   $("#lede-meta").textContent =
     `Bots and market makers, ${pct(t.exitUsd ? t.botExitUsd / t.exitUsd : 0)} of exit dollars on the tape, are set aside. ` +
     `${examined.toLocaleString()}${smp?.sampled ? ` of ${smp.sampled.toLocaleString()}` : ""} sampled sellers examined (${(smp?.followed ?? c.wallets).toLocaleString()} people followed, ${c.wallets.toLocaleString()} of them with a long-tail exit that day; ${(smp?.bots ?? 0).toLocaleString()} found to be bots).` +
@@ -265,10 +282,12 @@ function findings() {
   if (m) out.push(`${sym(m.token)} was the strongest magnet, pulling ${fmtUsd(m.usd)} of other tokens' exit money from ${m.wallets} followed wallets who had sold ${m.sources} different tokens.`);
   const [win, loss] = DAY.winnersLosers;
   if (win?.wallets >= 10 && loss?.wallets >= 10 && win.retentionCI && loss.retentionCI) {
-    const apart = win.retentionCI[0] > loss.retentionCI[1] || loss.retentionCI[0] > win.retentionCI[1];
+    // The same wallet can sell at a profit and at a loss, so the difference gets its own paired interval.
+    const d = DAY.winLoseDiffCI;
+    const apart = d ? d[0] > 0 || d[1] < 0 : false;
     const hi = win.retention > loss.retention ? win : loss, lo = hi === win ? loss : win;
     out.push(apart
-      ? `Among sellers who had bought the token the same day, those who took a ${hi === win ? "profit" : "loss"} went back in more: ${pct(hi.retention)} against ${pct(lo.retention)}, and the intervals do not overlap.`
+      ? `Among sellers who had bought the token the same day, those who took a ${hi === win ? "profit" : "loss"} went back in more: ${pct(hi.retention)} against ${pct(lo.retention)} (the difference's 95% interval, resampling wallets, is ${(Math.abs(hi === win ? d[0] : d[1]) * 100).toFixed(1)}–${(Math.abs(hi === win ? d[1] : d[0]) * 100).toFixed(1)} points). Same-day traders in profit and in loss differ in other ways too, so this describes them rather than showing that a loss changes behaviour.`
       : `Among sellers who had bought the token the same day, winners (${pct(win.retention)}) and losers (${pct(loss.retention)}) were not clearly different.`);
   }
   if (DAY.stocks.usd > 0 && DAY.stocks.top[0]) out.push(`${pct(DAY.stocks.share, 1)} of memecoin exit money crossed into tokenized stocks and gold, led by ${sym(DAY.stocks.top[0].token)} (${fmtUsd(DAY.stocks.top[0].usd)}).`);
@@ -472,7 +491,9 @@ function fundingNote(v) {
   const n = f ? f.needed + f.had : 0;
   if (!n) return "";
   const [lo, hi] = wilson(f.needed, n);
-  return `<p>A test of that assumption: had the sale not happened, could the wallet have paid for the buy from what it held just before it? In ${f.needed} of the ${n} confirmed pairs paid in SOL or a stablecoin (${pct(f.needed / n)}, 95% interval ${pct(lo)}–${pct(hi)}; pairs are drawn in proportion to dollars, so this is a dollar-weighted share), it could not: the sale's money paid for at least part of the buy. In the other ${f.had} the wallet held enough anyway, so "the proceeds bought it" is an attribution there, not a traced payment${f.unknown ? `; ${f.unknown} more were one transaction or paid in another asset and are not tested` : ""}.</p>`;
+  const all = f.neededAll != null && f.neededAll !== f.needed
+    ? ` Counting all of the sale's money as gone, even the part FIFO says earlier buys had already spent, ${f.neededAll} of ${n} (${pct(f.neededAll / n)}); the truth lies between the two.` : "";
+  return `<p>A test of that assumption: had the sale not happened, could the wallet have paid for the buy from what it held just before it? In ${f.needed} of the ${n} confirmed pairs paid in SOL or a stablecoin (${pct(f.needed / n)}, 95% interval ${pct(lo)}–${pct(hi)}; pairs are drawn in proportion to dollars, so this is a dollar-weighted share), it could not: the sale's money paid for at least part of the buy.${all} In the rest the wallet held enough anyway, so "the proceeds bought it" is an attribution there, not a traced payment: the index then measures that the wallet's money went back into long-tail tokens, not that this sale caused this buy${f.unknown ? `. ${f.unknown} more were one transaction or paid in another asset and are not tested` : ""}.</p>`;
 }
 
 /** Long-tail sellers on the tape by trade count: where the bot line falls, and why most tape dollars sit past it. */
