@@ -74,8 +74,8 @@ export function diffHalfWidth(a?: [number, number] | null, b?: [number, number] 
 /**
  * How a reading compares with the previous final day, like for like. A final day is compared at 24 hours. A
  * provisional day read at a shorter window is compared with the previous day's reading at that same window, and
- * the caveat says which way the final figure is likely to move; one read at 24 hours over part of its exits has
- * run high in replays of final days. Shared by the note and (in the same words) the dashboard.
+ * the caveat says how far the final figure has moved in replays; one read at 24 hours over part of its exits has
+ * landed on either side of the final figure in replays. Shared by the note and (in the same words) the dashboard.
  */
 export function comparison(s: DaySnapshot, prev?: PrevDay | null): { delta: string; caveat: string } {
   const r = s.rates, h = r.horizonHours ?? 24;
@@ -91,7 +91,7 @@ export function comparison(s: DaySnapshot, prev?: PrevDay | null): { delta: stri
   const std = h === 24 && prevAt != null ? mixStandardised(s.byActivity, prev?.mix) : null;
   const mixLine = std != null ? ` With ${label}'s mix of casual and busy sellers, it reads ${pct(std)}: ${move(std, prevAt!)}.` : "";
   if (s.final) return { delta: prevAt != null ? ` That is ${move(r.retention, prevAt)} from the day before${band}.${frame}${mixLine}` : "", caveat: "" };
-  if (h === 24) return { delta: "", caveat: " Readings at 24 hours over part of a day's exits have run up to about 5 points above the final figure in replays of final days." };
+  if (h === 24) return { delta: "", caveat: " In replays of final days, readings at 24 hours over part of a day's exits have landed from about 3 points below to 5 points above the final figure." };
   if (prevAt == null) return { delta: "", caveat: ` The 24-hour figure is usually higher than a ${h}-hour one.` };
   return {
     delta: ` At the same ${h}-hour window that is ${move(r.retention, prevAt)} from ${label}.`,

@@ -89,7 +89,7 @@ const dayChange = () => {
 };
 const provisionalCaveat = () => {
   const h = DAY.rates.horizonHours ?? 24;
-  if (h === 24) return " Readings at 24 hours over part of a day's exits have run up to about 5 points above the final figure in replays of final days.";
+  if (h === 24) return " In replays of final days, readings at 24 hours over part of a day's exits have landed from about 3 points below to 5 points above the final figure.";
   const prev = IDX.days.filter((d) => d.day < DAY.day && d.final && d.wallets >= 20).at(-1);
   const at = prev?.retByLag?.[`${h}h`];
   if (at == null) return ` The 24-hour figure is usually higher than a ${h}-hour one.`;
