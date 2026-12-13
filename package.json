@@ -21,7 +21,8 @@
     "start": "node --no-warnings src/server.ts",
     "status": "node --no-warnings src/cli.ts status",
     "test": "node --no-warnings --test test/*.test.ts",
-    "typecheck": "tsc -p ."
+    "typecheck": "tsc -p .",
+    "notes": "node --no-warnings src/cli.ts notes"
   },
   "license": "MIT",
   "devDependencies": {

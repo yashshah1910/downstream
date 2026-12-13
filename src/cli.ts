@@ -123,6 +123,19 @@ async function main() {
       copyFileSync(resolve(ROOT, "docs/METHODS.md"), resolve(OUT, "METHODS.md"));
       break;
     }
+    case "notes": {
+      // npm run notes -- day ...: rewrite the daily notes from the saved snapshots (no API calls, no rebuild).
+      const idx = JSON.parse(readFileSync(resolve(OUT, "index.json"), "utf8"));
+      for (const day of process.argv.slice(3).filter((a) => /^\d{4}-\d{2}-\d{2}$/.test(a))) {
+        const snap = JSON.parse(readFileSync(resolve(OUT, "days", `${day}.json`), "utf8"));
+        const prev = idx.days.filter((d: any) => d.day < day && d.wallets >= 20 && d.final).at(-1) ?? null;
+        const note = writeNote(snap, prev);
+        writeFileSync(resolve(OUT, "notes", `${day}.md`), note.markdown);
+        writeFileSync(resolve(OUT, "notes", `${day}.thread.txt`), note.thread.join("\n\n---\n\n") + "\n");
+        log(`notes ${day}: written`);
+      }
+      break;
+    }
     case "status": {
       const q = (sql: string) => db.prepare(sql).get() as any;
       const t = q("SELECT COUNT(*) n, COUNT(DISTINCT wallet) w, MIN(ts) a, MAX(ts) b FROM trades");

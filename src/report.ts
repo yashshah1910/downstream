@@ -125,7 +125,9 @@ export function writeNote(s: DaySnapshot, prev?: PrevDay | null): Note {
   // Paired by wallet (one wallet can sell at a profit and at a loss), so the difference has its own interval.
   const dci = s.winLoseDiffCI;
   const apart = winLose && dci && (dci[0] > 0 || dci[1] < 0);
-  const diffNote = dci ? ` (difference ${dci[0] > 0 ? "+" : ""}${(dci[0] * 100).toFixed(1)} to ${dci[1] > 0 ? "+" : ""}${(dci[1] * 100).toFixed(1)} points)` : "";
+  const pts = (a: number, b: number) => `${(a * 100).toFixed(1)}–${(b * 100).toFixed(1)} points`;
+  const diffNote = !dci ? "" : dci[1] < 0 ? ` (at a loss higher by ${pts(-dci[1], -dci[0])}, paired 95% interval)`
+    : dci[0] > 0 ? ` (at a profit higher by ${pts(dci[0], dci[1])}, paired 95% interval)` : "";
   // Who the headline is about: sellers found on the monitored pools (their exits count in any pool).
   const onPools = s.source?.pools ? `Solana's ${s.source.pools} busiest long-tail pools` : "Solana's busiest long-tail pools";
   const parkedWord = h < 24 ? "not yet moved on from a pool's quote asset" : "parked in a pool's quote asset";
