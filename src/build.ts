@@ -293,10 +293,12 @@ export async function buildDay(db: Db, day: string, enrich = hasProKey(), verify
     verification = { ...v, rpc: config.rpcUrl.includes("api.mainnet-beta.solana.com") ? "public mainnet RPC" : "configured mainnet RPC" };
   }
   const firstTape = (db.prepare("SELECT MIN(first_seen) m FROM pools").get() as any).m ?? 0;
-  const tapePools = longtailPools(db, dayStart(day), meta).size;
+  const ltPools = longtailPools(db, dayStart(day), meta);
+  const tapePools = ltPools.size;
+  // Counted over the same long-tail pools as `pools`, so the hourly figure never exceeds the day's count.
   const hourlyPools = new Array(24).fill(0);
-  for (const r of db.prepare(`SELECT CAST((ts - ?) / 3600 AS INTEGER) h, COUNT(DISTINCT pool) n FROM trades
-      WHERE source='pool' AND ts >= ? AND ts < ? GROUP BY h`).all(dayStart(day), dayStart(day), dayStart(day) + DAY) as any[]) hourlyPools[r.h] = r.n;
+  for (const r of db.prepare(`SELECT DISTINCT CAST((ts - ?) / 3600 AS INTEGER) h, pool FROM trades
+      WHERE source='pool' AND ts >= ? AND ts < ?`).all(dayStart(day), dayStart(day), dayStart(day) + DAY) as any[]) if (ltPools.has(r.pool)) hourlyPools[r.h]++;
   const capped = (db.prepare("SELECT pool, from_ts, rows FROM tape_gaps WHERE from_ts >= ? AND from_ts < ? ORDER BY from_ts")
     .all(dayStart(day), dayStart(day) + DAY) as any[]).map((r) => ({ pool: r.pool, from: r.from_ts, rows: r.rows }));
   return {
