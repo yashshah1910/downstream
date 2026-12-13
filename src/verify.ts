@@ -108,7 +108,18 @@ export function moneyMoves(tx: any, wallet: string, dir: 1 | -1, adjust: (mint: 
  * are not purchase spend.
  */
 export type Funding = "needed" | "had";
+/** The onchain amounts the funding test needs, in the money token the buy spent. Kept raw so the verdict can be redone without the RPC. */
+export interface FundingRaw { spent: number; before: number; proceeds: number }
+export function fundingVerdicts(f: FundingRaw, left = 1): { unspent: Funding; all: Funding } {
+  const l = Math.min(1, Math.max(0, left));
+  const verdict = (gone: number): Funding => (f.spent > f.before - gone ? "needed" : "had");
+  return { unspent: verdict(f.proceeds * l), all: verdict(f.proceeds) };
+}
 export function fundingOf(sell: any, buy: any, e: { wallet: string; dst: string; sameTx: boolean; left?: number }): { unspent: Funding; all: Funding } | null {
+  const raw = fundingRawOf(sell, buy, e);
+  return raw ? fundingVerdicts(raw, e.left) : null;
+}
+export function fundingRawOf(sell: any, buy: any, e: { wallet: string; dst: string; sameTx: boolean }): FundingRaw | null {
   if (e.sameTx) return null;
   const hadAccount = (buy.meta?.preTokenBalances ?? []).some((b: TokenBal) => b.owner === e.wallet && b.mint === e.dst);
   const overhead = (buy.meta?.fee ?? 0) / 1e9 + (hadAccount ? 0 : SOL_ACCOUNT_RENT);
@@ -117,19 +128,17 @@ export function fundingOf(sell: any, buy: any, e: { wallet: string; dst: string;
   const [pay, spent] = [...spentBy][0];
   const proceeds = moneyMoves(sell, e.wallet, 1).get(pay);
   if (proceeds === undefined) return null;
-  const before = balanceBefore(buy, [e.wallet], pay), left = Math.min(1, Math.max(0, e.left ?? 1));
-  const verdict = (gone: number): Funding => (spent > before - gone ? "needed" : "had");
-  return { unspent: verdict(proceeds * left), all: verdict(proceeds) };
+  return { spent, before: balanceBefore(buy, [e.wallet], pay), proceeds };
 }
 
 export function signedBy(tx: any, wallet: string): boolean {
   return signers(tx).includes(wallet);
 }
 
-export interface EdgeCheck { ok: boolean; detail: string; funding?: { unspent: Funding; all: Funding } | null; }
+export interface EdgeCheck { ok: boolean; detail: string; funding?: FundingRaw | null; }
 
 /** Bumped when the checks change, so cached results from older checks are redone. */
-export const CHECK_VERSION = 8;
+export const CHECK_VERSION = 9;
 export const AMOUNT_TOLERANCE = 0.02;
 
 /** Whether an onchain balance change matches a reported trade amount. Unknown (null) without a reported amount. */
@@ -159,13 +168,14 @@ export async function verifyEdge(e: { wallet: string; src: string; dst: string; 
   if (amountMatches(sold, e.soldAmt) === false) return { ok: false, detail: `sold ${fmtAmt(-sold)} onchain, reported ${fmtAmt(e.soldAmt!)}` };
   if (amountMatches(bought, e.boughtAmt) === false) return { ok: false, detail: `bought ${fmtAmt(bought)} onchain, reported ${fmtAmt(e.boughtAmt!)}` };
   const amounts = e.soldAmt && e.boughtAmt ? ", amounts match" : "";
-  return { ok: true, detail: `signer, sale and purchase confirmed${amounts}`, funding: fundingOf(sell, buy, { wallet: e.wallet, dst: e.dst, sameTx: e.buyTx === e.sellTx, left: e.lotLeft }) };
+  return { ok: true, detail: `signer, sale and purchase confirmed${amounts}`, funding: fundingRawOf(sell, buy, { wallet: e.wallet, dst: e.dst, sameTx: e.buyTx === e.sellTx }) };
 }
 
 export async function verifyEvidence(db: Db, evidence: { wallet: string; src: string; dst: string; sellTx: string; buyTx: string; lotLeft?: number }[], n = 50,
   log: (s: string) => void = () => {}): Promise<{ checked: number; ok: number; failures: { sellTx: string; buyTx: string; detail: string }[]; funding: { needed: number; had: number; unknown: number; neededAll: number } }> {
-  const get = db.prepare("SELECT ok, detail, funding, funding_all FROM verifications WHERE sell_tx=? AND buy_tx=? AND version=?");
-  const put = db.prepare("INSERT OR REPLACE INTO verifications (sell_tx, buy_tx, wallet, ok, detail, checked_at, version, funding, funding_all) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
+  // The funding amounts are cached raw (JSON in `funding`); the verdict uses this build's unspent share.
+  const get = db.prepare("SELECT ok, detail, funding FROM verifications WHERE sell_tx=? AND buy_tx=? AND version=?");
+  const put = db.prepare("INSERT OR REPLACE INTO verifications (sell_tx, buy_tx, wallet, ok, detail, checked_at, version, funding) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
   // Net units of a token the wallet gave up in a transaction, as CoinGecko reported its trades.
   const net = db.prepare(`SELECT COALESCE(SUM(CASE WHEN from_token=? THEN from_amt ELSE 0 END), 0)
       - COALESCE(SUM(CASE WHEN to_token=? THEN to_amt ELSE 0 END), 0) n FROM trades WHERE tx=? AND wallet=? AND anomalous=0`);
@@ -179,8 +189,9 @@ export async function verifyEvidence(db: Db, evidence: { wallet: string; src: st
       try {
         const sold = netOut(e.sellTx, e.wallet, e.src), bought = -netOut(e.buyTx, e.wallet, e.dst);
         const c = await verifyEdge({ ...e, soldAmt: sold > 0 ? sold : null, boughtAmt: bought > 0 ? bought : null });
-        put.run(e.sellTx, e.buyTx, e.wallet, c.ok ? 1 : 0, c.detail, Math.floor(Date.now() / 1000), CHECK_VERSION, c.funding?.unspent ?? null, c.funding?.all ?? null);
-        r = { ok: c.ok ? 1 : 0, detail: c.detail, funding: c.funding?.unspent ?? null, funding_all: c.funding?.all ?? null };
+        const raw = c.funding ? JSON.stringify(c.funding) : null;
+        put.run(e.sellTx, e.buyTx, e.wallet, c.ok ? 1 : 0, c.detail, Math.floor(Date.now() / 1000), CHECK_VERSION, raw);
+        r = { ok: c.ok ? 1 : 0, detail: c.detail, funding: raw };
       } catch (err) {
         log(`verify ${e.sellTx.slice(0, 8)}: ${(err as Error).message.slice(0, 100)}`);
         continue; // RPC trouble is not a verification failure
@@ -189,8 +200,9 @@ export async function verifyEvidence(db: Db, evidence: { wallet: string; src: st
     checked++;
     if (r.ok) {
       ok++;
-      if (r.funding === "needed") funding.needed++; else if (r.funding === "had") funding.had++; else funding.unknown++;
-      if (r.funding_all === "needed") funding.neededAll++;
+      const v = r.funding ? fundingVerdicts(JSON.parse(r.funding) as FundingRaw, e.lotLeft ?? 1) : null;
+      if (v?.unspent === "needed") funding.needed++; else if (v?.unspent === "had") funding.had++; else funding.unknown++;
+      if (v?.all === "needed") funding.neededAll++;
     }
     else failures.push({ sellTx: e.sellTx, buyTx: e.buyTx, detail: r.detail });
   }

@@ -437,11 +437,22 @@ export function computeDayIndex(wallets: WalletInput[], opts: IndexOptions): Day
   // ln(u)/size with a stable pseudo-random u per edge), so the share confirmed estimates a dollar-weighted rate.
   // Drawn from the flows the headline counts: exits observed for the horizon, edges within it (holds are not flows).
   const all: (DayIndex["evidence"][number] & { key: number })[] = [];
+  // lotLeft: the share of the sale transaction's proceeds (all the lots it opened) not yet spent on other buys
+  // before this one, so the funding test subtracts only money still in the wallet.
+  const saleSpend = new Map<string, { total: number; spends: { t: number; buyTx: string; usd: number }[] }>();
   for (const x of vx) {
-    let spent = 0;
+    const k = `${x.wallet}|${x.lot.tx}`;
+    const v = saleSpend.get(k) ?? { total: 0, spends: [] };
+    v.total += x.lot.usd;
+    for (const e of x.edges) v.spends.push({ t: x.lot.ts + e.lag, buyTx: e.buyTx, usd: e.usd });
+    saleSpend.set(k, v);
+  }
+  for (const x of vx) {
+    const sale = saleSpend.get(`${x.wallet}|${x.lot.tx}`)!;
     for (const e of x.edges) {
-      const lotLeft = x.lot.usd > 0 ? Math.max(0, 1 - spent / x.lot.usd) : 1;
-      spent += e.usd;
+      const t = x.lot.ts + e.lag;
+      const spent = sale.spends.reduce((a, s) => a + (s.t < t && s.buyTx !== e.buyTx ? s.usd : 0), 0);
+      const lotLeft = sale.total > 0 ? Math.max(0, 1 - spent / sale.total) : 1;
       if (e.usd < 1) continue;
       const u = (hash32(`${e.sellTx}|${e.buyTx}|${e.dst}`) + 0.5) / 2 ** 32;
       all.push({ wallet: x.wallet, src: e.src, dst: e.dst, usd: e.usd, lagMin: e.lag / 60, sellTx: e.sellTx, buyTx: e.buyTx, lotLeft, key: Math.log(u) / (x.w * e.usd) });
