@@ -370,6 +370,8 @@ export function writeSnapshot(snap: DaySnapshot, fng?: [string, number, string][
     retByLag: Object.fromEntries(snap.rates.byLag.filter((l) => l.coverage > 0).map((l) => [l.within, l.retention])),
     botRange: snap.sensitivity.botCutoffs.length
       ? [Math.min(...snap.sensitivity.botCutoffs.map((b) => b.retention)), Math.max(...snap.sensitivity.botCutoffs.map((b) => b.retention))] : null,
+    /** Retention at each follow-up bot pace (trades a day), so the day-on-day change can be checked at every pace. */
+    botCuts: Object.fromEntries(snap.sensitivity.botCutoffs.map((b) => [b.perDay, b.retention])),
     verified: snap.verification ? [snap.verification.ok, snap.verification.checked] : null,
     /** Exit-dollar share of each activity group, so the next day can be re-weighted to this day's seller mix. */
     mix: Object.fromEntries(snap.byActivity.map((g) => [g.group, g.exitUsd / (snap.byActivity.reduce((a, x) => a + x.exitUsd, 0) || 1)])),

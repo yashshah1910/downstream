@@ -51,7 +51,22 @@ function fitTweet(t: string): string {
 }
 
 export interface PrevDay { day?: string; retention: number; horizonHours?: number; final?: boolean; retByLag?: Record<string, number>;
-  retentionCI?: [number, number]; mix?: Record<string, number> }
+  retentionCI?: [number, number]; mix?: Record<string, number>; botCuts?: Record<string, number> }
+
+/**
+ * The day-on-day change at every follow-up bot pace both days share. The bot line moves retention more than
+ * sampling does, so a change is only called a direction when it has the same sign at every pace.
+ */
+export function paceChanges(cuts: { perDay: number; retention: number }[], prev?: Record<string, number>): { text: string; robust: boolean } | null {
+  const both = cuts.filter((c) => prev?.[c.perDay] != null).sort((a, b) => a.perDay - b.perDay);
+  if (both.length < 2 || !prev) return null;
+  const d = both.map((c) => (c.retention - prev[c.perDay]) * 100);
+  const signed = (x: number) => `${x >= 0.05 ? "+" : x <= -0.05 ? "−" : "±"}${Math.abs(x).toFixed(1)}`;
+  const robust = d.every((x) => x <= -0.5) || d.every((x) => x >= 0.5);
+  const paces = both.map((c) => c.perDay);
+  const text = ` Marking wallets as bots at ${paces.slice(0, -1).join(", ")} or ${paces.at(-1)} trades a day, the change is ${d.map(signed).join(", ")} points: ${robust ? `${d[0] < 0 ? "down" : "up"} under every bot line` : "its direction depends on where the bot line is drawn"}.`;
+  return { text, robust };
+}
 
 /**
  * Retention re-weighted to another day's seller mix: each activity group's retention, weighted by that day's
@@ -90,7 +105,8 @@ export function comparison(s: DaySnapshot, prev?: PrevDay | null): { delta: stri
   const band = hw != null ? ` (±${(hw * 100).toFixed(1)} from sampling)` : "";
   const std = h === 24 && prevAt != null ? mixStandardised(s.byActivity, prev?.mix) : null;
   const mixLine = std != null ? ` With ${label}'s mix of casual and busy sellers, it reads ${pct(std)}: ${move(std, prevAt!)}.` : "";
-  if (s.final) return { delta: prevAt != null ? ` That is ${move(r.retention, prevAt)} from the day before${band}.${frame}${mixLine}` : "", caveat: "" };
+  const pace = h === 24 && prevAt != null ? paceChanges(s.sensitivity.botCutoffs ?? [], prev?.botCuts)?.text ?? "" : "";
+  if (s.final) return { delta: prevAt != null ? ` That is ${move(r.retention, prevAt)} from the day before${band}.${frame}${mixLine}${pace}` : "", caveat: "" };
   if (h === 24) return { delta: "", caveat: " In replays of final days, readings at 24 hours over part of a day's exits have landed from about 3 points below to 5 points above the final figure." };
   if (prevAt == null) return { delta: "", caveat: ` The 24-hour figure is usually higher than a ${h}-hour one.` };
   return {

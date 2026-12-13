@@ -85,7 +85,16 @@ const dayChange = () => {
   const g = DAY.byActivity ?? [];
   const std = prev.mix && g.length === Object.keys(prev.mix).length && g.every((x) => x.group in prev.mix) ? g.reduce((a, x) => a + prev.mix[x.group] * x.retention, 0) : null;
   const mix = std != null ? ` With ${label}'s mix of casual and busy sellers, ${pct(std)}, ${move(std, prev.retention)}.` : "";
-  return { short, long: `${short}${frame}${mix}` };
+  // The same change at every bot pace both days share (src/report.ts paceChanges): a direction only if all agree.
+  const cuts = (DAY.sensitivity?.botCutoffs ?? []).filter((c) => prev.botCuts?.[c.perDay] != null).sort((a, b) => a.perDay - b.perDay);
+  let pace = "", robust = true;
+  if (cuts.length >= 2) {
+    const d = cuts.map((c) => (c.retention - prev.botCuts[c.perDay]) * 100);
+    robust = d.every((x) => x <= -0.5) || d.every((x) => x >= 0.5);
+    const signed = (x) => `${x >= 0.05 ? "+" : x <= -0.05 ? "−" : "±"}${Math.abs(x).toFixed(1)}`;
+    pace = ` Marking wallets as bots at ${cuts.slice(0, -1).map((c) => c.perDay).join(", ")} or ${cuts.at(-1).perDay} trades a day, the change is ${d.map(signed).join(", ")} points: ${robust ? `${d[0] < 0 ? "down" : "up"} under every bot line` : "its direction depends on where the bot line is drawn"}.`;
+  }
+  return { short: robust ? short : `${short.slice(0, -1)}; the direction depends on the bot line.`, long: `${short}${frame}${mix}${pace}` };
 };
 const provisionalCaveat = () => {
   const h = DAY.rates.horizonHours ?? 24;

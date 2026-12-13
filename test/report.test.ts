@@ -88,3 +88,13 @@ test("symbolOf tells apart two mints that share a symbol", () => {
   assert.equal(symbolOf(s, "AAAA111"), "Punch (AAAA…)");
   assert.equal(symbolOf(s, "CCCC333"), "TA");
 });
+
+test("paceChanges calls a direction only when every bot pace agrees", async () => {
+  const { paceChanges } = await import("../src/report.ts");
+  const cuts = [{ perDay: 75, retention: 0.624 }, { perDay: 150, retention: 0.671 }, { perDay: 450, retention: 0.761 }];
+  const mixed = paceChanges(cuts, { 75: 0.625, 150: 0.692, 450: 0.747 })!;
+  assert.equal(mixed.robust, false);
+  assert.match(mixed.text, /−0\.1, −2\.1, \+1\.4 points: its direction depends/);
+  assert.equal(paceChanges(cuts, { 75: 0.69, 150: 0.75, 450: 0.79 })!.robust, true);
+  assert.equal(paceChanges(cuts, undefined), null);
+});
