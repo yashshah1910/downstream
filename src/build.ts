@@ -8,7 +8,7 @@ import { computeDayIndex, type DayIndex, type WalletInput } from "./index.ts";
 import { botTradeCount, MIN_BOT_TRADE_USD, tapeBots, tapeSellers, tokenMetaMap } from "./follow.ts";
 import { isSampled, stratumOf, STRATA } from "./sample.ts";
 import { addDays, DAY, dayStart } from "./days.ts";
-import type { Swap } from "./attribution.ts";
+import { MONEY, netTransactions, type Swap } from "./attribution.ts";
 import { api, pro } from "./onchain.ts";
 import { refreshTokenizedAssets } from "./rwa.ts";
 import { verifyEvidence } from "./verify.ts";
@@ -97,6 +97,16 @@ export interface WalletInputs {
 }
 
 /**
+ * $25+ day-D transactions that sold a long-tail token, on netted transactions: a buy routed SOL → PUMP → X is a buy,
+ * not a PUMP sale. Groups sellers by activity without counting the buys that retention measures.
+ */
+export function daySalesOf(swaps: Swap[], d0: number, cl: (t: string) => string): number {
+  const net = netTransactions(swaps, (t) => cl(t) === "quote", (t) => ["major", "lst", "stock"].includes(cl(t))).legs;
+  // Netted buys come out as MONEY → token (attribution's money sentinel), which is never a sale.
+  return botTradeCount(net.filter((s) => s.from !== MONEY && cl(s.from) === "longtail"), d0, d0 + DAY);
+}
+
+/**
  * Followed wallets of `day` with their weights, post-stratified: in each stratum, every examined wallet
  * (followed person or followed bot) stands for population / examined tape sellers, where population is the
  * exact count of that stratum's sellers on the tape (tape bots aside). Weights so sum to the known totals,
@@ -129,7 +139,7 @@ export function walletInputs(db: Db, day: string, botPerDay = BOT_TRADES_PER_DAY
       fromAmt: r.from_amt, toAmt: r.to_amt, anomalous: !!r.anomalous,
     }));
     const dayTrades = botTradeCount(swaps, d0, d0 + DAY);
-    const daySales = botTradeCount(swaps.filter((s) => classify(s.from, metaOf(s.from)) !== "quote"), d0, d0 + DAY);
+    const daySales = daySalesOf(swaps, d0, (t) => classify(t, metaOf(t)));
     if (dayTrades >= botThreshold(botPerDay, f.fetched_until - d0)) { botsN[h]++; followBots.push({ usd, h }); continue; }
     followed[h]++;
     inputs.push({ wallet: f.wallet, weight: 1, stratum: h, observedUntil: f.fetched_until, swaps, dayTrades, daySales });

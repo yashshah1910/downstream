@@ -304,3 +304,13 @@ test("paired difference interval: one wallet in both groups moves both ratios to
   const ci = bootstrapRatioDiff(units, 200, 1)!;
   close(ci[0], 0.2, 1e-9); close(ci[1], 0.2, 1e-9);
 });
+
+test("daySalesOf counts long-tail sales on netted transactions, not routed buys", async () => {
+  const { daySalesOf } = await import("../src/build.ts");
+  const PUMP = "pumpCmXqMfrsAkQ5r49WcJnRayYRqmXz6ae8H7H9Dfn";
+  const cl = (t: string) => (t === SOL ? "quote" : t === PUMP ? "major" : "longtail");
+  const routed = [sw(0, SOL, PUMP, 100, { tx: "r1" }), sw(0, PUMP, "MEME2", 100, { tx: "r1" })]; // a buy through PUMP
+  const viaMeme = [sw(60, SOL, "MEME1", 50, { tx: "r2" }), sw(60, "MEME1", "MEME2", 50, { tx: "r2" })]; // a buy through MEME1
+  const sale = [sw(120, "MEME2", SOL, 80, { tx: "s1" })];
+  assert.equal(daySalesOf([...routed, ...viaMeme, ...sale], D0, cl), 1);
+});
