@@ -7,6 +7,8 @@ import { bootstrapRatio, bootstrapRatioDiff, weightedMedian } from "./stats.ts";
 
 export const DAY = 86_400;
 /** Magnets, feeders and pairs need this many distinct followed wallets: one wallet's trade is an anecdote. */
+/** Wallets selling one identical amount of a token that mark the sales as a bundle or airdrop being sold. */
+export const SAME_SIZE_WALLETS = 5;
 export const MIN_WALLETS = 3;
 
 export interface WalletInput {
@@ -92,6 +94,8 @@ export interface DayIndex {
   /** rebuyUsd: per row, money that went back into the very token sold (inside its own launchpad's column). */
   launchpads: { rows: string[]; cols: string[]; usd: number[][]; exitUsd: number[]; wallets: number[]; rebuyUsd: number[] };
   stocks: { share: number; usd: number; top: Ranked[] };
+  /** Exits that were identical-size sales (see SAME_SIZE_WALLETS): their share of exit dollars, wallets, and retention without them. */
+  sameSize: { share: number; wallets: number; retentionWithout: number };
   winnersLosers: GroupRates[];
   /** 95% interval on retention at a profit minus at a loss, resampling wallets with both groups recomputed together. */
   winLoseDiffCI: [number, number] | null;
@@ -105,7 +109,9 @@ export interface DayIndex {
 
 export interface Ranked { token: string; usd: number; wallets: number; sources: number; }
 /** retention includes rebuys of the token itself; rebuy is that part alone. topDest is the largest other long-tail destination. */
-export interface Feeder { token: string; exitUsd: number; wallets: number; redeployed: number; retention: number; rebuy: number; topDest: string | null; }
+export interface Feeder { token: string; exitUsd: number; wallets: number; redeployed: number; retention: number; rebuy: number; topDest: string | null;
+  /** Sales of one identical token amount by many wallets (a launch bundle or airdrop being sold): wallets and share of exit dollars. */
+  sameSize?: { wallets: number; share: number } }
 export interface Pair { src: string; dst: string; usd: number; wallets: number; medianLagMin: number | null; example: { sellTx: string; buyTx: string } }
 export interface SourceDetail { exitUsd: number; wallets: number; dests: { token: string; cls: DestClass; usd: number; wallets: number }[]; otherUsd: number; otherCount: number; transitUsd: number; notRedeployedUsd: number; medianReloadMin: number | null; }
 
@@ -123,7 +129,7 @@ export function destClass(src: string, dst: string, meta: IndexOptions["meta"]):
   return c === "quote" ? "lst" : c; // quote cannot be a destination (attribution only emits token buys)
 }
 
-interface ExitRec { wallet: string; w: number; stratum: number; lot: Lot; edges: Edge[]; heldUsd: number; daySales: number; soldKnown: boolean; complete: boolean; observedSec: number; pnl: number | null; }
+interface ExitRec { wallet: string; w: number; stratum: number; lot: Lot; edges: Edge[]; heldUsd: number; daySales: number; soldAmt: number | null; soldKnown: boolean; complete: boolean; observedSec: number; pnl: number | null; }
 
 /** Units of `token` a transaction gave up, net, across all its legs (a sale split over several pools). */
 export function soldAmount(swaps: Swap[], tx: string, token: string): number | null {
@@ -189,6 +195,7 @@ export function computeDayIndex(wallets: WalletInput[], opts: IndexOptions): Day
         complete: wi.observedUntil >= lot.ts + windowSec,
         observedSec: Math.max(0, Math.min(windowSec, wi.observedUntil - lot.ts)),
         soldKnown: soldAmount(wi.swaps, lot.tx, lot.token) !== null,
+        soldAmt: lotAmount(lot),
         pnl: roundTripPnl(wi.swaps, lot.token, lot.ts, lot.usd, lotAmount(lot)),
       });
     }
@@ -270,14 +277,29 @@ export function computeDayIndex(wallets: WalletInput[], opts: IndexOptions): Day
     reloadUsdW.push(x.w * x.lot.usd);
   }
 
+  // Identical-size sales: SAME_SIZE_WALLETS or more wallets selling exactly the same amount of one token (to six
+  // significant digits) is a launch bundle or an airdrop being sold, not independent traders deciding.
+  const sizeKey = (x: ExitRec) => (x.soldAmt && x.soldAmt > 0 ? `${x.lot.token}|${x.soldAmt.toPrecision(6)}` : null);
+  const sizeWallets = new Map<string, Set<string>>();
+  for (const x of vx) { const k = sizeKey(x); if (k) { const s = sizeWallets.get(k) ?? new Set(); s.add(x.wallet); sizeWallets.set(k, s); } }
+  const isSameSize = (x: ExitRec) => { const k = sizeKey(x); return !!k && (sizeWallets.get(k)?.size ?? 0) >= SAME_SIZE_WALLETS; };
+  const ssX = hx.filter(isSameSize), restX = hx.filter((x) => !isSameSize(x));
+  const usdOfX = (xs: ExitRec[], f: (x: ExitRec) => number) => xs.reduce((a, x) => a + x.w * f(x), 0);
+  const sameSize = {
+    share: hW ? usdOfX(ssX, (x) => x.lot.usd) / hW : 0,
+    wallets: new Set(ssX.map((x) => x.wallet)).size,
+    retentionWithout: usdOfX(restX, (x) => x.lot.usd) ? usdOfX(restX, (x) => edgeUsd(x, (e) => inH(e) && isRetained(e))) / usdOfX(restX, (x) => x.lot.usd) : 0,
+  };
+
   // Magnets (destinations, excluding rebuys of the same token), feeders (sources) and pairs.
   const magnetMap = new Map<string, { usd: number; wallets: Set<string>; sources: Set<string> }>();
   const pairMap = new Map<string, { src: string; dst: string; usd: number; wallets: Set<string>; lags: number[]; lw: number[]; example: Edge }>();
-  type Src = { exitUsd: number; wallets: Set<string>; any: number; ret: number; same: number; transit: number; dests: Map<string, { usd: number; wallets: Set<string> }>; reload: number[]; rw: number[] };
+  type Src = { exitUsd: number; wallets: Set<string>; any: number; ret: number; same: number; transit: number; ssUsd: number; ssWallets: Set<string>; dests: Map<string, { usd: number; wallets: Set<string> }>; reload: number[]; rw: number[] };
   const srcMap = new Map<string, Src>();
   for (const x of vx) {
-    const s: Src = srcMap.get(x.lot.token) ?? { exitUsd: 0, wallets: new Set(), any: 0, ret: 0, same: 0, transit: 0, dests: new Map(), reload: [], rw: [] };
+    const s: Src = srcMap.get(x.lot.token) ?? { exitUsd: 0, wallets: new Set(), any: 0, ret: 0, same: 0, transit: 0, ssUsd: 0, ssWallets: new Set(), dests: new Map(), reload: [], rw: [] };
     s.exitUsd += x.w * x.lot.usd;
+    if (isSameSize(x)) { s.ssUsd += x.w * x.lot.usd; s.ssWallets.add(x.wallet); }
     s.wallets.add(x.wallet);
     s.any += x.w * edgeUsd(x);
     s.ret += x.w * edgeUsd(x, isRetained);
@@ -313,7 +335,8 @@ export function computeDayIndex(wallets: WalletInput[], opts: IndexOptions): Day
   const feeders: Feeder[] = [...srcMap].map(([token, s]) => {
     let top: string | null = null, topUsd = 0;
     for (const [d, v] of s.dests) if (d !== token && destClass(token, d, opts.meta) === "longtail" && v.usd > topUsd) { top = d; topUsd = v.usd; }
-    return { token, exitUsd: s.exitUsd, wallets: s.wallets.size, redeployed: s.exitUsd ? s.any / s.exitUsd : 0, retention: s.exitUsd ? s.ret / s.exitUsd : 0, rebuy: s.exitUsd ? s.same / s.exitUsd : 0, topDest: top };
+    return { token, exitUsd: s.exitUsd, wallets: s.wallets.size, redeployed: s.exitUsd ? s.any / s.exitUsd : 0, retention: s.exitUsd ? s.ret / s.exitUsd : 0, rebuy: s.exitUsd ? s.same / s.exitUsd : 0, topDest: top,
+      ...(s.ssWallets.size ? { sameSize: { wallets: s.ssWallets.size, share: s.exitUsd ? s.ssUsd / s.exitUsd : 0 } } : {}) };
   }).filter((f) => f.wallets >= MIN_WALLETS).sort((a, b) => b.exitUsd - a.exitUsd).slice(0, 25);
   const pairs: Pair[] = [...pairMap.values()].filter((p) => p.wallets.size >= MIN_WALLETS).map((p) => ({
     src: p.src, dst: p.dst, usd: p.usd, wallets: p.wallets.size, medianLagMin: weightedMedian(p.lags, p.lw),
@@ -440,7 +463,7 @@ export function computeDayIndex(wallets: WalletInput[], opts: IndexOptions): Day
     },
     rates: { horizonHours: H / 3600, horizonCoverage: exitW ? hW / exitW : 0, redeployed, retention, retainedBySwap, medianSeller, byClass, inTransit, notRedeployed: Math.max(0, 1 - redeployed - inTransit), redeployedCI, retentionCI, byLag },
     reload: { medianMinutes: weightedMedian(reloadVals, reloadW), medianMinutesUsd: weightedMedian(reloadVals, reloadUsdW), lots: reloadVals.length },
-    magnets, feeders, pairs, launchpads,
+    magnets, feeders, pairs, launchpads, sameSize,
     stocks: {
       share: hW ? stockUsd / hW : 0, usd: stockUsd,
       top: [...stockMap].map(([token, m]) => ({ token, usd: m.usd, wallets: m.wallets.size, sources: m.sources.size }))

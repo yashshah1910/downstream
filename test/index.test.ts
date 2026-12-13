@@ -314,3 +314,15 @@ test("daySalesOf counts long-tail sales on netted transactions, not routed buys"
   const sale = [sw(120, "MEME2", SOL, 80, { tx: "s1" })];
   assert.equal(daySalesOf([...routed, ...viaMeme, ...sale], D0, cl), 1);
 });
+
+test("identical-size sales by five or more wallets are flagged as a bundle", () => {
+  const dump = (w: string) => wallet(w, 1, [sw(0, "MEME1", SOL, 100, { fromAmt: 498767.208 })]);
+  const trader = (w: string, amt: number) => wallet(w, 1, [sw(0, "MEME1", SOL, 100, { fromAmt: amt }), sw(60, SOL, "MEME2", 100)]);
+  const r = computeDayIndex([...["a", "b", "c", "d", "e"].map(dump), trader("f", 10), trader("g", 20)], { dayStart: D0, meta, bootstrap: 0 });
+  close(r.sameSize.share, 5 / 7);
+  assert.equal(r.sameSize.wallets, 5);
+  close(r.sameSize.retentionWithout, 1);
+  assert.deepEqual(r.feeders[0].sameSize, { wallets: 5, share: 5 / 7 });
+  const four = computeDayIndex(["a", "b", "c", "d"].map(dump), { dayStart: D0, meta, bootstrap: 0 });
+  assert.equal(four.sameSize.wallets, 0, "four wallets is not enough");
+});
