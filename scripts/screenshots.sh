@@ -15,7 +15,7 @@ full() { "$CHROME" --headless=new --disable-gpu --hide-scrollbars --force-color-
 crop() { y="$2"; [ "$y" -lt 1 ] && y=1; sips -c "$3" 1280 --cropOffset "$y" 0 "$TMP/$4.png" --out "$OUT/$1.png" >/dev/null; echo "wrote docs/screenshots/$1.png"; }
 full light
 full dark
-TOPS="${TOPS:-0 1895 3659}"
+TOPS="${TOPS:-0 2099 3863}"
 set -- $TOPS
 crop today "$1" 1100 light
 crop flows "$2" 1100 light
