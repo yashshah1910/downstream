@@ -37,6 +37,33 @@ export function quantile(sorted: number[], q: number): number {
  * stratum (keeping each stratum's size, as the design did), recompute sum(w*num)/sum(w*den).
  * Returns the 95% percentile interval. Units without a stratum form one group.
  */
+/**
+ * 95% interval on the difference of two ratios measured on the same units (a wallet can sell at a profit and at a
+ * loss the same day): each draw resamples units once and recomputes both ratios, so the pairing is kept.
+ */
+export function bootstrapRatioDiff(
+  units: { numA: number; denA: number; numB: number; denB: number; w: number; stratum?: number }[],
+  iterations = 1000,
+  seed = 42,
+): [number, number] | null {
+  if (units.length < 2) return null;
+  const groups = new Map<number, typeof units>();
+  for (const u of units) { const k = u.stratum ?? -1; const g = groups.get(k) ?? []; g.push(u); groups.set(k, g); }
+  const r = rng(seed);
+  const stats: number[] = [];
+  for (let i = 0; i < iterations; i++) {
+    let na = 0, da = 0, nb = 0, db = 0;
+    for (const g of groups.values()) for (let j = 0; j < g.length; j++) {
+      const u = g[Math.floor(r() * g.length)];
+      na += u.w * u.numA; da += u.w * u.denA; nb += u.w * u.numB; db += u.w * u.denB;
+    }
+    if (da > 0 && db > 0) stats.push(na / da - nb / db);
+  }
+  if (stats.length < iterations / 2) return null;
+  stats.sort((a, b) => a - b);
+  return [quantile(stats, 0.025), quantile(stats, 0.975)];
+}
+
 export function bootstrapRatio(
   units: { num: number; den: number; w: number; stratum?: number }[],
   iterations = 1000,

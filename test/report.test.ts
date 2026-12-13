@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { computeDayIndex } from "../src/index.ts";
-import { diffHalfWidth, mixStandardised, writeNote, xLength } from "../src/report.ts";
+import { diffHalfWidth, mixStandardised, symbolOf, writeNote, xLength } from "../src/report.ts";
 import type { DaySnapshot } from "../src/build.ts";
 
 const SOL = "So11111111111111111111111111111111111111112";
@@ -81,4 +81,10 @@ test("mix-standardised retention re-weights each group to the other day's exit s
   assert.equal(mixStandardised(g, undefined), null);
   assert.ok(Math.abs((diffHalfWidth([0.6, 0.64], [0.7, 0.73]) as number) - 0.025) < 1e-9);
   assert.equal(diffHalfWidth(null, [0.7, 0.73]), null);
+});
+
+test("symbolOf tells apart two mints that share a symbol", () => {
+  const s = { tokens: { AAAA111: { symbol: "Punch" }, BBBB222: { symbol: "PUNCH" }, CCCC333: { symbol: "TA" } } } as any;
+  assert.equal(symbolOf(s, "AAAA111"), "Punch (AAAA…)");
+  assert.equal(symbolOf(s, "CCCC333"), "TA");
 });

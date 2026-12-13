@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { computeDayIndex, roundTripPnl, type WalletInput } from "../src/index.ts";
 import type { Swap } from "../src/attribution.ts";
-import { weightedMedian, bootstrapRatio } from "../src/stats.ts";
+import { weightedMedian, bootstrapRatio, bootstrapRatioDiff } from "../src/stats.ts";
 import { isSampled, inclusionP, stratumOf, unitHash } from "../src/sample.ts";
 
 const SOL = "So11111111111111111111111111111111111111112";
@@ -296,4 +296,11 @@ test("activity groups count sales, not buys (buying is the outcome being measure
   const w = { ...wallet("w", 1, [sw(0, "MEME1", SOL, 100), sw(60, SOL, "MEME2", 80)]), dayTrades: 30, daySales: 2 };
   const r = computeDayIndex([w], { dayStart: D0, meta, bootstrap: 0 });
   assert.equal(r.byActivity.find((g) => g.wallets)?.group.split(" (")[0], "Casual");
+});
+
+test("paired difference interval: one wallet in both groups moves both ratios together", () => {
+  // Every wallet retains 80% at a profit and 60% at a loss: the difference is exactly 20 points in every draw.
+  const units = Array.from({ length: 30 }, (_, i) => ({ numA: 80 * (i + 1), denA: 100 * (i + 1), numB: 60 * (i + 2), denB: 100 * (i + 2), w: 1 }));
+  const ci = bootstrapRatioDiff(units, 200, 1)!;
+  close(ci[0], 0.2, 1e-9); close(ci[1], 0.2, 1e-9);
 });

@@ -12,8 +12,13 @@ const pct = (v: number, d = 0): string => `${(v * 100).toFixed(d)}%`;
 const mins = (m: number | null): string => (m == null ? "n/a" : m < 90 ? `${Math.round(m)} min` : `${(m / 60).toFixed(1)} h`);
 const dayLabel = (d: string): string => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 
+/** Symbol for a mint; when two of the day's mints share a symbol (Punch and PUNCH), a mint prefix tells them apart, as on the dashboard. */
 export function symbolOf(s: DaySnapshot, addr: string): string {
-  return s.tokens[addr]?.symbol ?? `${addr.slice(0, 4)}…${addr.slice(-4)}`;
+  const own = s.tokens[addr]?.symbol;
+  if (!own) return `${addr.slice(0, 4)}…${addr.slice(-4)}`;
+  const k = own.toLowerCase();
+  const shared = Object.entries(s.tokens).some(([a, t]) => a !== addr && t.symbol?.toLowerCase() === k);
+  return shared ? `${own} (${addr.slice(0, 4)}…)` : own;
 }
 
 export interface Note { markdown: string; thread: string[]; }
@@ -117,7 +122,10 @@ export function writeNote(s: DaySnapshot, prev?: PrevDay | null): Note {
   const ciOf = (x: [number, number] | null | undefined) => (x ? ` (${pct(x[0])}–${pct(x[1])})` : "");
   // Weighted dollars are estimates until 90% of sampled sellers are examined: marked "~", as on the dashboard.
   const est = (v: number) => (showDollars(s) ? "" : "~") + usd(v);
-  const apart = winLose && win.retentionCI && loss.retentionCI && (win.retentionCI[0] > loss.retentionCI[1] || loss.retentionCI[0] > win.retentionCI[1]);
+  // Paired by wallet (one wallet can sell at a profit and at a loss), so the difference has its own interval.
+  const dci = s.winLoseDiffCI;
+  const apart = winLose && dci && (dci[0] > 0 || dci[1] < 0);
+  const diffNote = dci ? ` (difference ${dci[0] > 0 ? "+" : ""}${(dci[0] * 100).toFixed(1)} to ${dci[1] > 0 ? "+" : ""}${(dci[1] * 100).toFixed(1)} points)` : "";
   // Who the headline is about: sellers found on the monitored pools (their exits count in any pool).
   const onPools = s.source?.pools ? `Solana's ${s.source.pools} busiest long-tail pools` : "Solana's busiest long-tail pools";
   const parkedWord = h < 24 ? "not yet moved on from a pool's quote asset" : "parked in a pool's quote asset";
@@ -144,7 +152,7 @@ export function writeNote(s: DaySnapshot, prev?: PrevDay | null): Note {
   const act = (s.byActivity ?? []).filter((g) => g.wallets >= 10);
   if (act.length >= 2) lines.push(`- By activity: ${act.map((g) => `${g.group.split(" (")[0].toLowerCase()} sellers ${pct(g.retention)} (${g.wallets} wallets)`).join(", ")}.`);
   if (p) lines.push(`- Biggest single flow: ${sym(p.src)} → ${sym(p.dst)}, ${est(p.usd)} across ${p.wallets} wallet${p.wallets === 1 ? "" : "s"} (evidence: [sell](https://solscan.io/tx/${p.example.sellTx}), [buy](https://solscan.io/tx/${p.example.buyTx})).`);
-  if (winLose) lines.push(`- Among sellers who had bought the token within the window, those at a profit put ${pct(win.retention)}${ciOf(win.retentionCI)} back into long-tail tokens and those at a loss ${pct(loss.retention)}${ciOf(loss.retentionCI)}${apart ? "" : ": not clearly different"}.`);
+  if (winLose) lines.push(`- Among sellers who had bought the token within the window, those at a profit put ${pct(win.retention)}${ciOf(win.retentionCI)} back into long-tail tokens and those at a loss ${pct(loss.retention)}${ciOf(loss.retentionCI)}${diffNote}${apart ? ". Same-day round trippers in profit and in loss differ in other ways too, so this describes them; it does not show that a loss changes behaviour" : ": not clearly different"}.`);
   if (r.medianSeller != null) lines.push(`- The typical seller: the median seller put ${pct(r.medianSeller)} of their own exits back into long-tail tokens ${within.toLowerCase()}.${r.medianSeller > r.retention + 0.05 ? " Retention above is per dollar, so sellers who cash out larger sums pull it down." : r.medianSeller < r.retention - 0.05 ? " Retention above is per dollar, so busy traders moving larger sums pull it up." : ""}`);
   if (stock) lines.push(`- Memecoins → tokenized stocks: ${pct(s.stocks.share, 2)} of exit money bought them, led by ${sym(stock.token)} (${est(stock.usd)}).`);
   lines.push("");
@@ -165,7 +173,7 @@ export function writeNote(s: DaySnapshot, prev?: PrevDay | null): Note {
   thread.push(`How fast: half of all reloads into another long-tail token came within ${mins(s.reload.medianMinutes)} of the sale${censored}.\n\n${within}: bought majors ${pct(r.byClass.major)}, bought tokenized stocks ${pct(r.byClass.stock, 1)}${(r.inTransit ?? 0) > 0.005 ? `, ${parkedWord} ${pct(r.inTransit)}` : ""}, not redeployed onchain ${pct(r.notRedeployed)}.`);
   if (m) thread.push(`Strongest magnet: $${sym(m.token)}, pulling ${est(m.usd)} of other tokens' exit money from ${m.wallets} wallets that had sold ${m.sources} different tokens.`);
   if (winLose) thread.push(apart
-    ? `Winners vs losers (sellers who bought within the window): at a profit, ${pct(win.retention)} went back into the trenches; at a loss, ${pct(loss.retention)}. The intervals do not overlap.`
+    ? `Winners vs losers (sellers who bought within the window): at a profit, ${pct(win.retention)} went back into the trenches; at a loss, ${pct(loss.retention)}${diffNote}. A description of two groups of same-day traders, not proof that a loss changes behaviour.`
     : `Winners vs losers (sellers who bought within the window): ${pct(win.retention)} at a profit, ${pct(loss.retention)} at a loss. Not clearly different: taking a loss didn't drive people out.`);
   if (r.medianSeller != null && r.medianSeller > r.retention + 0.05) thread.push(`The typical seller is stickier than the typical dollar: the median seller put ${pct(r.medianSeller)} of their exits back into long-tail tokens ${within.toLowerCase()}, against ${pct(r.retention)} of all exit dollars.`);
   thread.push(`Built on @coingecko_api onchain trades: each flow links two Solana trades by the same wallet${s.verification?.checked ? `; ${s.verification.ok}/${s.verification.checked} pairs, sampled by dollars, were confirmed onchain` : ""}. Method and open data in the repo. @superteam`);
