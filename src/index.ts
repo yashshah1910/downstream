@@ -3,7 +3,7 @@
 // so it is unit-tested on fixtures; `buildDay` in build.ts feeds it from SQLite.
 import { attribute, inTransitAt, type Edge, type Lot, type Swap, type Method } from "./attribution.ts";
 import { classify, LAUNCHPAD_DEX, launchpadFromMint, type TokenClass, type TokenMeta } from "./tokens.ts";
-import { bootstrapRatio, weightedMedian } from "./stats.ts";
+import { bootstrapRatio, bootstrapRatioDiff, weightedMedian } from "./stats.ts";
 
 export const DAY = 86_400;
 /** Magnets, feeders and pairs need this many distinct followed wallets: one wallet's trade is an anecdote. */
@@ -91,11 +91,14 @@ export interface DayIndex {
   launchpads: { rows: string[]; cols: string[]; usd: number[][]; exitUsd: number[]; wallets: number[]; rebuyUsd: number[] };
   stocks: { share: number; usd: number; top: Ranked[] };
   winnersLosers: GroupRates[];
+  /** 95% interval on retention at a profit minus at a loss, resampling wallets with both groups recomputed together. */
+  winLoseDiffCI: [number, number] | null;
   /** The same rates for casual, active and very active sellers. */
   byActivity: GroupRates[];
   sources: Record<string, SourceDetail>;
   /** A reproducible sample of edges drawn in proportion to their weighted dollars, for onchain verification. */
-  evidence: { wallet: string; src: string; dst: string; usd: number; lagMin: number; sellTx: string; buyTx: string }[];
+  /** lotLeft: share of the sale's proceeds not yet spent (FIFO) on earlier buys when this buy ran (for the funding test). */
+  evidence: { wallet: string; src: string; dst: string; usd: number; lagMin: number; sellTx: string; buyTx: string; lotLeft: number }[];
 }
 
 export interface Ranked { token: string; usd: number; wallets: number; sources: number; }
@@ -406,10 +409,15 @@ export function computeDayIndex(wallets: WalletInput[], opts: IndexOptions): Day
   // ln(u)/size with a stable pseudo-random u per edge), so the share confirmed estimates a dollar-weighted rate.
   // Drawn from the flows the headline counts: exits observed for the horizon, edges within it (holds are not flows).
   const all: (DayIndex["evidence"][number] & { key: number })[] = [];
-  for (const x of vx) for (const e of x.edges) {
-    if (e.usd < 1) continue;
-    const u = (hash32(`${e.sellTx}|${e.buyTx}|${e.dst}`) + 0.5) / 2 ** 32;
-    all.push({ wallet: x.wallet, src: e.src, dst: e.dst, usd: e.usd, lagMin: e.lag / 60, sellTx: e.sellTx, buyTx: e.buyTx, key: Math.log(u) / (x.w * e.usd) });
+  for (const x of vx) {
+    let spent = 0;
+    for (const e of x.edges) {
+      const lotLeft = x.lot.usd > 0 ? Math.max(0, 1 - spent / x.lot.usd) : 1;
+      spent += e.usd;
+      if (e.usd < 1) continue;
+      const u = (hash32(`${e.sellTx}|${e.buyTx}|${e.dst}`) + 0.5) / 2 ** 32;
+      all.push({ wallet: x.wallet, src: e.src, dst: e.dst, usd: e.usd, lagMin: e.lag / 60, sellTx: e.sellTx, buyTx: e.buyTx, lotLeft, key: Math.log(u) / (x.w * e.usd) });
+    }
   }
   const evidence = all.sort((a, b) => b.key - a.key).slice(0, 60).map(({ key, ...e }) => e);
 
@@ -433,6 +441,16 @@ export function computeDayIndex(wallets: WalletInput[], opts: IndexOptions): Day
       top: [...stockMap].map(([token, m]) => ({ token, usd: m.usd, wallets: m.wallets.size, sources: m.sources.size }))
         .filter((m) => m.wallets >= MIN_WALLETS).sort((a, b) => b.usd - a.usd).slice(0, 10),
     },
+    winLoseDiffCI: B > 0 ? (() => {
+      const per = new Map<string, { numA: number; denA: number; numB: number; denB: number; w: number; stratum: number }>();
+      for (const x of vx) {
+        if (x.pnl === null) continue;
+        const u = per.get(x.wallet) ?? { numA: 0, denA: 0, numB: 0, denB: 0, w: x.w, stratum: x.stratum };
+        if (x.pnl > 0) { u.denA += x.lot.usd; u.numA += edgeUsd(x, isRetained); } else { u.denB += x.lot.usd; u.numB += edgeUsd(x, isRetained); }
+        per.set(x.wallet, u);
+      }
+      return bootstrapRatioDiff([...per.values()], B, 17);
+    })() : null,
     winnersLosers: [
       group("Sold at a profit", (x) => x.pnl !== null && x.pnl > 0),
       group("Sold at a loss", (x) => x.pnl !== null && x.pnl <= 0),
