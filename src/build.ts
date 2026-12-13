@@ -115,6 +115,7 @@ export function walletInputs(db: Db, day: string, botPerDay = BOT_TRADES_PER_DAY
     population[stratumOf(usd)]++;
     if (isSampled(w, day, usd)) sampled[stratumOf(usd)]++;
   }
+  const metaMap = tokenMetaMap(db), metaOf = (a: string) => metaMap.get(a) ?? undefined;
   const inputs: WalletInput[] = [];
   const followBots: { usd: number; h: number }[] = [];
   for (const f of follows) {
@@ -128,9 +129,10 @@ export function walletInputs(db: Db, day: string, botPerDay = BOT_TRADES_PER_DAY
       fromAmt: r.from_amt, toAmt: r.to_amt, anomalous: !!r.anomalous,
     }));
     const dayTrades = botTradeCount(swaps, d0, d0 + DAY);
+    const daySales = botTradeCount(swaps.filter((s) => classify(s.from, metaOf(s.from)) !== "quote"), d0, d0 + DAY);
     if (dayTrades >= botThreshold(botPerDay, f.fetched_until - d0)) { botsN[h]++; followBots.push({ usd, h }); continue; }
     followed[h]++;
-    inputs.push({ wallet: f.wallet, weight: 1, stratum: h, observedUntil: f.fetched_until, swaps, dayTrades });
+    inputs.push({ wallet: f.wallet, weight: 1, stratum: h, observedUntil: f.fetched_until, swaps, dayTrades, daySales });
   }
   const factor = population.map((n, h) => (followed[h] + botsN[h] ? n / (followed[h] + botsN[h]) : 0));
   for (const wi of inputs) wi.weight = factor[wi.stratum];

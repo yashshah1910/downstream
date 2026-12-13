@@ -291,3 +291,9 @@ test("examined wallets that add nothing (bots, no exit) widen the bootstrap: the
   const point = computeDayIndex(ws, { dayStart: D0, meta, bootstrap: 0, examined: [60] }).rates.retention;
   close(point, 0.5); // the point estimate does not change
 });
+
+test("activity groups count sales, not buys (buying is the outcome being measured)", () => {
+  const w = { ...wallet("w", 1, [sw(0, "MEME1", SOL, 100), sw(60, SOL, "MEME2", 80)]), dayTrades: 30, daySales: 2 };
+  const r = computeDayIndex([w], { dayStart: D0, meta, bootstrap: 0 });
+  assert.equal(r.byActivity.find((g) => g.wallets)?.group.split(" (")[0], "Casual");
+});

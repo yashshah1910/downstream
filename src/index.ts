@@ -15,12 +15,15 @@ export interface WalletInput {
   stratum: number;
   observedUntil: number; // unix s: trades are known up to here
   swaps: Swap[];
-  /** $25+ transactions on day D (the bot rule's unit); groups sellers by how actively they trade. */
+  /** $25+ transactions on day D (the bot rule's unit). */
   dayTrades?: number;
+  /** $25+ day-D transactions that sold a token (money in no transaction's "from"): groups sellers by activity.
+   * Sales only, because buys are what retention measures: grouping by all trades would tie a seller's group to the outcome. */
+  daySales?: number;
 }
 
 /** Seller activity bands, by $25+ transactions on day D (150+ is a bot and never reaches the index). */
-export const ACTIVITY_BANDS: [string, number, number][] = [["Casual (1–9 trades that day)", 1, 9], ["Active (10–49)", 10, 49], ["Very active (50–149)", 50, 149]];
+export const ACTIVITY_BANDS: [string, number, number][] = [["Casual (1–4 sales that day)", 1, 4], ["Active (5–24)", 5, 24], ["Very active (25 or more)", 25, Infinity]];
 
 export interface GroupRates { group: string; exitUsd: number; lots: number; wallets: number; retention: number; retentionCI: [number, number] | null; redeployed: number; other: number; medianReloadMin: number | null }
 
@@ -115,7 +118,7 @@ export function destClass(src: string, dst: string, meta: IndexOptions["meta"]):
   return c === "quote" ? "lst" : c; // quote cannot be a destination (attribution only emits token buys)
 }
 
-interface ExitRec { wallet: string; w: number; stratum: number; lot: Lot; edges: Edge[]; heldUsd: number; dayTrades: number; soldKnown: boolean; complete: boolean; observedSec: number; pnl: number | null; }
+interface ExitRec { wallet: string; w: number; stratum: number; lot: Lot; edges: Edge[]; heldUsd: number; daySales: number; soldKnown: boolean; complete: boolean; observedSec: number; pnl: number | null; }
 
 /** Units of `token` a transaction gave up, net, across all its legs (a sale split over several pools). */
 export function soldAmount(swaps: Swap[], tx: string, token: string): number | null {
@@ -175,7 +178,7 @@ export function computeDayIndex(wallets: WalletInput[], opts: IndexOptions): Day
       exits.push({
         // A hold (proceeds still in a pool's quote asset when the window closes) is not a purchase: often the
         // onward leg went through a pool CoinGecko does not index. It is kept apart as "parked", never redeployed.
-        wallet: wi.wallet, w: wi.weight, stratum: wi.stratum, lot, dayTrades: wi.dayTrades ?? 1,
+        wallet: wi.wallet, w: wi.weight, stratum: wi.stratum, lot, daySales: wi.daySales ?? wi.dayTrades ?? 1,
         edges: (byLot.get(lot.idx) ?? []).filter((e) => !e.held),
         heldUsd: (byLot.get(lot.idx) ?? []).filter((e) => e.held).reduce((a, e) => a + e.usd, 0),
         complete: wi.observedUntil >= lot.ts + windowSec,
@@ -436,7 +439,7 @@ export function computeDayIndex(wallets: WalletInput[], opts: IndexOptions): Day
       // Sales whose token amount CoinGecko did not report can't be priced against a cost: left out here.
       group("Bought before the window", (x) => x.pnl === null && x.soldKnown),
     ],
-    byActivity: ACTIVITY_BANDS.map(([name, lo, hi]) => group(name, (x) => Math.max(1, x.dayTrades) >= lo && x.dayTrades <= hi)),
+    byActivity: ACTIVITY_BANDS.map(([name, lo, hi]) => group(name, (x) => Math.max(1, x.daySales) >= lo && x.daySales <= hi)),
     sources,
     evidence,
   };

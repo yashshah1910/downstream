@@ -388,7 +388,7 @@ function renderActivity() {
   $("#activity").innerHTML = g.length ? hbars(g.map((b) => ({
     label: `${esc(b.group)} <small class="note">(${b.wallets} wallets, ${pct(b.exitUsd / (g.reduce((a, x) => a + x.exitUsd, 0) || 1))} of exit dollars)</small>`, v: b.retention, color: css("--river"),
     text: `${pct(b.retention)}${b.retentionCI ? ` <small class="note">${pct(b.retentionCI[0])}–${pct(b.retentionCI[1])}</small>` : ""}`,
-  }))) + `<p class="note">Bar: share back in long-tail tokens ${horizon()}, with a 95% interval; of it, into other tokens rather than the same one: ${g.map((b) => `${esc(b.group.split(" (")[0].toLowerCase())} ${pct(b.other)}`).join(", ")}. Trades counted are the seller's $25+ transactions that day; 150 or more is a bot.</p>` : "";
+  }))) + `<p class="note">Bar: share back in long-tail tokens ${horizon()}, with a 95% interval; of it, into other tokens rather than the same one: ${g.map((b) => `${esc(b.group.split(" (")[0].toLowerCase())} ${pct(b.other)}`).join(", ")}. Sales counted are the seller's $25+ transactions that day that sold a token. Buys are left out because buying again is what the bar measures; 150 or more transactions of any kind make a bot.</p>` : "";
 }
 function renderWinLose() {
   $("#winlose").innerHTML = hbars(DAY.winnersLosers.map((g) => ({
