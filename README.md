@@ -113,7 +113,7 @@ On day 1 we checked that wallet trades return the same trade IDs as the pool tap
 
 ## Demo script (3 minutes)
 
-Demo video: to be linked here at submission.
+Demo video: [Downstream in 2 minutes (YouTube)](https://youtu.be/1RDANVtnoGo)
 
 | Time | On screen | Say |
 |---|---|---|
