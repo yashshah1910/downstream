@@ -10,3 +10,4 @@ data/logs/
 data/*.pid
 node_modules/
 .DS_Store
+video/
